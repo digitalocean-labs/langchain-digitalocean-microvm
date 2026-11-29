@@ -74,7 +74,7 @@ class WarmStart:
     def golden_name(self, spec: HostSpec, image: str, size: MicroVMSize) -> str:
         """Checkpoint name for this host configuration; changes whenever the env would."""
         config = self._host.config
-        env = build_host_env(spec, "", passthrough=config.subagent_env_passthrough)
+        env = build_host_env(spec, "", passthrough=config.host_env_passthrough)
         env_digest = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in sorted(env.items())}  # no secrets in the hash input log
         policy = self._host.egress_for(spec)
         material = json.dumps(
@@ -112,7 +112,7 @@ class WarmStart:
         config = host.config
         client = host._client_or_raise()
         token = host._token_factory()
-        env = build_host_env(spec, token, passthrough=config.subagent_env_passthrough)
+        env = build_host_env(spec, token, passthrough=config.host_env_passthrough)
         policy = host.egress_for(spec)
         keep_origin = False
         started = host._monotonic()

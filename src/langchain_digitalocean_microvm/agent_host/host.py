@@ -431,7 +431,7 @@ class MicroVMAgentHost:
                     self._tokens[host_id] = token
                     self._warm.mark_token_pending(host_id)
                     return warm, True
-        env = build_host_env(spec, token, passthrough=self.config.subagent_env_passthrough)
+        env = build_host_env(spec, token, passthrough=self.config.host_env_passthrough)
         policy = self.egress_for(spec)
         kwargs: dict[str, Any] = {
             "name": name,

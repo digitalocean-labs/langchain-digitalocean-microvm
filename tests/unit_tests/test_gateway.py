@@ -104,6 +104,37 @@ def test_launch_allocates_a_host_and_forwards_the_run(gw) -> None:
     assert gateway.store.get_host(tid).status == "busy"
 
 
+def test_a_run_carries_the_supervisors_thread_as_trace_metadata(gw) -> None:
+    _gateway, hosts, _clock, url = gw
+    client = _client(url)
+    thread = client.threads.create(metadata={"subagent_name": "researcher", "parent_thread_id": "sup-1"})
+    tid = thread["thread_id"]
+    run = client.runs.create(
+        tid, assistant_id="researcher", input={"messages": []},
+        config={"configurable": {"deepagents_parent": {"thread_id": "sup-1"}}, "metadata": {"conversation_id": "mine", "x": 1}},
+    )
+    config = hosts.servers[tid].runs[run["run_id"]]["kwargs"]["config"]
+    assert config["configurable"] == {"deepagents_parent": {"thread_id": "sup-1"}}
+    assert config["metadata"] == {"conversation_id": "mine", "parent_thread_id": "sup-1", "task_thread_id": tid,
+                                  "subagent": "researcher", "x": 1}  # the request's own metadata wins
+
+
+def test_a_later_run_on_the_task_thread_uses_the_supervisor_the_gateway_saw(gw) -> None:
+    _gateway, hosts, _clock, url = gw
+    client = _client(url)
+    tid = client.threads.create(metadata={"parent_thread_id": "sup-1"})["thread_id"]
+    first = client.runs.create(tid, assistant_id="researcher", input={"messages": []})  # names no supervisor itself
+    config = hosts.servers[tid].runs[first["run_id"]]["kwargs"]["config"]
+    assert config["metadata"]["conversation_id"] == "sup-1" and config["metadata"]["subagent"] == "researcher"
+
+
+def test_a_run_whose_supervisor_is_unknown_keeps_its_config(gw) -> None:
+    _gateway, hosts, _clock, url = gw
+    _thread, run = _launch(url)
+    tid = _thread["thread_id"]
+    assert hosts.servers[tid].runs[run["run_id"]]["kwargs"]["config"] == {}
+
+
 def test_check_proxies_while_running_then_serves_from_cache_and_pauses_host(gw) -> None:
     gateway, hosts, clock, url = gw
     client = _client(url)

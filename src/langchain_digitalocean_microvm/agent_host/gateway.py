@@ -120,6 +120,10 @@ from langchain_digitalocean_microvm.exceptions import (
 
 logger = logging.getLogger(__name__)
 
+# What a deepagents supervisor sends to name its thread: the task thread's metadata, and each run's `configurable`.
+PARENT_THREAD_METADATA = "parent_thread_id"
+PARENT_CONFIGURABLE = "deepagents_parent"
+
 HOOK_PATH = "/hooks/run-done"
 _UNKNOWN = object()  # _note_unreachable: inventory status not looked up yet
 DEFAULT_ARTIFACT_MAX_BYTES = 10 * 1024 * 1024  # per file: three Range pages at most
@@ -251,6 +255,8 @@ class SubAgentGateway(HostLifecycle):
         self._webhook_base: str | None = webhook_base_url
         self._hook_secret = secrets.token_urlsafe(24)
         self._thread_locks: dict[str, asyncio.Lock] = {}
+        # Task thread -> the supervisor thread that started it, as far as a request said (see _trace_config).
+        self._parents: dict[str, str] = {}
         self._client: httpx.AsyncClient | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._poll_task: asyncio.Task[None] | None = None
@@ -445,6 +451,9 @@ class SubAgentGateway(HostLifecycle):
                 return JSONResponse(self._thread_payload(thread_id))
             return JSONResponse({"detail": "Thread already exists"}, status_code=409)
         self.store.create_thread(thread_id, now=self.clock())
+        metadata = body.get("metadata")
+        if isinstance(metadata, dict) and isinstance(metadata.get(PARENT_THREAD_METADATA), str):
+            self._parents[thread_id] = metadata[PARENT_THREAD_METADATA]
         return JSONResponse(self._thread_payload(thread_id))
 
     async def _create_run(self, request: Request) -> Response:
@@ -483,6 +492,7 @@ class SubAgentGateway(HostLifecycle):
 
         forwarded = dict(body)
         forwarded["assistant_id"] = spec.graph_id
+        forwarded["config"] = self._trace_config(thread_id, assistant, body)
         if self._webhook_base:
             forwarded["webhook"] = f"{self._webhook_base}{HOOK_PATH}?secret={self._hook_secret}"
         try:
@@ -511,6 +521,31 @@ class SubAgentGateway(HostLifecycle):
         )
         self.store.update_host(host.host_id, status=HostStatus.BUSY.value, idle_since=None, last_active_at=now, failures=0)
         return JSONResponse(run)
+
+    def _trace_config(self, thread_id: str, assistant: str, body: dict[str, Any]) -> dict[str, Any]:
+        """The run's `config`, with the supervisor's thread as trace metadata when the request names it.
+
+        A deepagents supervisor names its thread in the task thread's metadata (`parent_thread_id`) and in each run's
+        `configurable.deepagents_parent`. The run's `config.metadata` then gets `conversation_id` (the supervisor's
+        thread: LangSmith groups the traces of one conversation by it; the host's Agent Server sets `thread_id` to the
+        task's thread), `parent_thread_id`, `task_thread_id` and `subagent` (the assistant). Metadata the
+        request sets itself is kept. A run whose request names no supervisor, such as
+        one an approver starts on the task's thread, uses the supervisor this gateway saw for that thread.
+        """
+        config = body.get("config")
+        config = dict(config) if isinstance(config, dict) else {}
+        configurable = config.get("configurable")
+        reference = configurable.get(PARENT_CONFIGURABLE) if isinstance(configurable, dict) else None
+        named = reference.get("thread_id") if isinstance(reference, dict) else None
+        if isinstance(named, str) and named:
+            self._parents[thread_id] = named
+        parent = self._parents.get(thread_id)
+        if parent is None:
+            return config
+        metadata = config.get("metadata")
+        tags = {"conversation_id": parent, PARENT_THREAD_METADATA: parent, "task_thread_id": thread_id, "subagent": assistant}
+        config["metadata"] = {**tags, **(metadata if isinstance(metadata, dict) else {})}
+        return config
 
     async def _get_run(self, request: Request) -> Response:
         if not self._authorized(request):

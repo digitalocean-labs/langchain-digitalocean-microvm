@@ -269,4 +269,4 @@ LANGSMITH_API_KEY=...
 LANGSMITH_PROJECT=async-subagents      # unset: the project is `default`
 ```
 
-To read the traces, open <https://smith.langchain.com>, sign in and open the project named in `LANGSMITH_PROJECT`. The supervisor's runs (the server `langgraph dev` starts) are traces.
+To read the traces, open <https://smith.langchain.com>, sign in and open the project named in `LANGSMITH_PROJECT`. The supervisor's runs (the server `langgraph dev` starts) are traces. With `DO_MICROVM_AGENT_TRACING=true` (real hosts) the subagents' hosts send theirs too, in the supervisor's thread.

@@ -154,6 +154,7 @@ HOST_ENV_NAMES = ("DO_MODEL_ACCESS_KEY", "ANTHROPIC_API_KEY")
 # the broker's settings (the relay sets the incident's broker variables itself, see Relay.spec_for).
 HOST_ENV_EXCLUDED_PREFIXES = ("DO_MICROVM_AGENT_", "DO_MICROVM_SUBAGENT_", "DO_INCIDENT_HOST_", "DO_INCIDENT_RELAY_",
                               "DO_INCIDENT_BROKER_")
+HOST_ENV_KEPT = ("DO_MICROVM_AGENT_TRACING",)  # the commander's gateway creates the specialists' hosts with it
 HOST_ENV_EXCLUDED = ("DO_MICROVM_HOST_MODE", "DO_MICROVM_WARM_START", "DO_MICROVM_GATEWAY_TOKEN", "DO_INCIDENT_OPERATOR_TOKEN",
                      "DO_INCIDENT_ID", "DO_INCIDENT_PAGE")
 BROKER_BODY_LIMIT = 64 * 1024  # bytes of a broker request
@@ -212,7 +213,7 @@ def host_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     return {
         name: value for name, value in sorted(environ.items())
         if value and (name in HOST_ENV_NAMES or name.startswith(HOST_ENV_PREFIXES))
-        and name not in HOST_ENV_EXCLUDED and not name.startswith(HOST_ENV_EXCLUDED_PREFIXES)
+        and name not in HOST_ENV_EXCLUDED and (name in HOST_ENV_KEPT or not name.startswith(HOST_ENV_EXCLUDED_PREFIXES))
     }
 
 

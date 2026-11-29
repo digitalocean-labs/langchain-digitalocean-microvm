@@ -203,9 +203,9 @@ LANGSMITH_PROJECT=...      # unset: the project is `default`
 ```
 
 - Open <https://smith.langchain.com>, sign in and open the project named in `LANGSMITH_PROJECT` (`default` when it is unset).
-- **Local mode:** each host is a process of this machine that inherits the console's environment, so the commander and every specialist are traced, each host's runs as traces of their own.
-- **Real mode:** a host is a MicroVM whose environment holds only the variables the relay and the commander set (`host_env` in `relay.py`, `role_env` in `agent.py`), and those leave the LangSmith variables out: nothing in the MicroVMs is traced.
-- **Passthrough:** `DO_MICROVM_SUBAGENT_ENV_PASSTHROUGH=LANGSMITH_TRACING,LANGSMITH_API_KEY,LANGSMITH_PROJECT` passes them to the commander's host, which puts the key in that MicroVM; the specialists' hosts do not get them.
+- **Local mode:** each host is a process of this machine that inherits the console's environment, so the commander and every specialist are traced.
+- **Real mode:** a host is a MicroVM, so set `DO_MICROVM_AGENT_TRACING=true` as well. The relay copies the `LANGSMITH_*` variables into the commander's host and the commander's gateway into each specialist's host (the key is then in those MicroVMs; they need to reach `api.smith.langchain.com`). The gateway runs in the commander's host, and that image contains the package (`scripts/setup_examples.py --examples 12` rebuilds it).
+- **Threads:** the gateway tags each specialist run with the commander's thread id (the incident's thread) as `conversation_id`, so one incident is one thread in LangSmith's Threads tab, with a trace per run of the commander and of each specialist.
 
 ## Run (real mode)
 
@@ -231,6 +231,10 @@ DO_MODEL_ACCESS_KEY=...
 DO_ACTION_GATEWAY_TOKEN=...          # a personal access token authorized for Action Gateway
 DO_ACTION_GATEWAY_ACTOR_ID=...
 DO_INCIDENT_REPO=owner/name          # the public demo repository
+# optional, LangSmith traces of every host (see above):
+# DO_MICROVM_AGENT_TRACING=true
+# LANGSMITH_TRACING=true
+# LANGSMITH_API_KEY=...
 ```
 
 `DO_ACTION_GATEWAY_TOKEN` is a [personal access token](https://docs.digitalocean.com/reference/api/create-personal-access-token/) authorized for Action Gateway ([quickstart](https://docs.digitalocean.com/products/managed-agents/action-gateway/quickstart/)).
