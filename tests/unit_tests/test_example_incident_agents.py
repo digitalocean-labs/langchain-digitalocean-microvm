@@ -1230,6 +1230,9 @@ def test_the_commander_host_gets_what_its_specialists_need_but_not_the_relays_se
         "DO_MICROVM_AGENT_IMAGE": "a", "DO_INCIDENT_ID": "other", "DO_INCIDENT_PAGE": "v3", "OTHER": "y"})
     # No DO_ACTION_GATEWAY_*: the gateway token stays in the relay, not in the commander's host or any specialist's.
     assert env == {"DO_INCIDENT_SPECIALISTS_IMAGE": "img", "DO_MICROVM_TOKEN": "team"}
+    # The commander's gateway creates the specialists' hosts, so it needs the tracing switch (not the other agent-host settings).
+    assert relay_module.host_env({"DO_MICROVM_AGENT_TRACING": "true", "DO_MICROVM_AGENT_IMAGE": "a"}) == {
+        "DO_MICROVM_AGENT_TRACING": "true"}
 
 
 async def test_the_approvals_api_needs_the_operator_token(relay_world) -> None:

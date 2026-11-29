@@ -14,6 +14,7 @@ This module is the one place that reads `DO_MICROVM_*` environment variables (a 
 | `DO_MICROVM_MAX_CONCURRENT_CREATES` | `MicroVMConfig` | bound on creates in flight |
 | `DO_MICROVM_EGRESS`, `_EGRESS_CREDENTIALS` | `MicroVMConfig` | outbound policy of sandboxes (egress.py) |
 | `DO_MICROVM_AGENT_EGRESS`, `_AGENT_EGRESS_CREDENTIALS` | `MicroVMConfig` | outbound policy of agent hosts |
+| `DO_MICROVM_AGENT_TRACING` | `MicroVMConfig` | forward the LangSmith variables to agent hosts |
 | `DO_MICROVM_AGENT_IMAGE`, `_AGENT_SIZE`, `_AGENT_PORT` | `MicroVMConfig` | agent hosts |
 | `DO_MICROVM_SUBAGENT_ENV_PASSTHROUGH`, `_WARM_START` | `MicroVMConfig`, local agent host | agent hosts |
 | `DO_MICROVM_HOST_MODE`, `DO_MICROVM_GATEWAY_TOKEN` | `GatewaySettings` | where hosts run, gateway token |
@@ -63,6 +64,10 @@ EGRESS_ENV = "DO_MICROVM_EGRESS"
 EGRESS_CREDENTIALS_ENV = "DO_MICROVM_EGRESS_CREDENTIALS"
 AGENT_EGRESS_ENV = "DO_MICROVM_AGENT_EGRESS"
 AGENT_EGRESS_CREDENTIALS_ENV = "DO_MICROVM_AGENT_EGRESS_CREDENTIALS"
+AGENT_TRACING_ENV = "DO_MICROVM_AGENT_TRACING"
+# The supervisor-side variables `MicroVMConfig.agent_tracing` copies into each agent host's environment.
+TRACING_ENV_NAMES = ("LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT", "LANGSMITH_ENDPOINT",
+                     "LANGSMITH_WORKSPACE_ID")
 
 
 def env_value(name: str) -> str | None:
@@ -166,6 +171,15 @@ class MicroVMConfig:
     warm_start: bool = False
     # Outbound policy of every agent host whose HostSpec sets none (egress.py); None sends no policy.
     agent_egress: EgressPolicy | None = None
+    # Copy the supervisor's LANGSMITH_* variables (TRACING_ENV_NAMES) into each agent host's environment, so the
+    # hosts send their traces; this includes LANGSMITH_API_KEY, which then is in the host. The gateway also tags
+    # a host's runs with the supervisor's thread id (see SubAgentGateway).
+    agent_tracing: bool = False
+
+    @property
+    def host_env_passthrough(self) -> tuple[str, ...]:
+        """The supervisor-side variables copied into each agent host: `subagent_env_passthrough`, then the tracing ones."""
+        return (*self.subagent_env_passthrough, *(TRACING_ENV_NAMES if self.agent_tracing else ()))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "namespace", validate_namespace(self.namespace))
@@ -200,4 +214,5 @@ class MicroVMConfig:
             subagent_env_passthrough=env_csv(PASSTHROUGH_ENV),
             warm_start=env_flag("DO_MICROVM_WARM_START"),
             agent_egress=egress_from_env(AGENT_EGRESS_ENV, AGENT_EGRESS_CREDENTIALS_ENV),
+            agent_tracing=env_flag(AGENT_TRACING_ENV),
         )

@@ -153,7 +153,8 @@ class FakeAgentServer:
                     "created_at": "2026-09-03T00:01:00Z",
                     "updated_at": "2026-09-03T00:01:00Z",
                     "metadata": {},
-                    "kwargs": {"webhook": body.get("webhook"), "input": body.get("input"), "command": body.get("command")},
+                    "kwargs": {"webhook": body.get("webhook"), "input": body.get("input"), "command": body.get("command"),
+                               "config": body.get("config")},
                     "multitask_strategy": body.get("multitask_strategy", "reject"),
                 }
                 self.runs[run_id] = run

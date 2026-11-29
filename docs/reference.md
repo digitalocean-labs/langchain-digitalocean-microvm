@@ -230,6 +230,15 @@ hosts.delete(host_id="task-123")
   are immutable, so a host whose token this process does not know cannot be
   re-keyed: pass a stored token back with `remember_token()`, otherwise
   `get_or_create` replaces the host and `resume` refuses.
+- `MicroVMConfig.agent_tracing` (`DO_MICROVM_AGENT_TRACING`) copies the supervisor's `LANGSMITH_TRACING`,
+  `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `LANGSMITH_ENDPOINT` and `LANGSMITH_WORKSPACE_ID` into each host
+  (`host_env_passthrough` is `subagent_env_passthrough` plus these), and the gateway sets `conversation_id`,
+  `parent_thread_id`, `task_thread_id` and `subagent` in the `config.metadata` of each run it forwards. The
+  supervisor's thread comes from the task thread's `parent_thread_id` metadata or the run's
+  `configurable.deepagents_parent.thread_id`, which a deepagents supervisor sends; a run that names none uses the
+  supervisor the gateway saw for that thread, and without one the run's config is forwarded unchanged. The
+  Agent Server sets `thread_id` in a run's metadata to the task's thread, so `conversation_id` is the key
+  LangSmith groups by. A host that sends traces needs `api.smith.langchain.com` under an egress allowlist.
 - `HostSpec.egress` is the host's outbound policy (default: `MicroVMConfig.agent_egress`, from
   `DO_MICROVM_AGENT_EGRESS` and `DO_MICROVM_AGENT_EGRESS_CREDENTIALS`, same forms as the sandbox pair;
   see [Outbound policy](#outbound-policy-egress-rules-and-credentials)). With a credential for the

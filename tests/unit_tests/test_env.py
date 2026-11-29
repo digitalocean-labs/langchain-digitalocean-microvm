@@ -49,3 +49,17 @@ def test_build_host_env_layers_passthrough_then_spec_then_token(monkeypatch: pyt
         TOKEN_ENV: "real-token",  # the spec cannot override the host token
         "N_JOBS_PER_WORKER": "3",
     }
+
+
+def test_agent_tracing_adds_the_langsmith_variables_to_the_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
+    from langchain_digitalocean_microvm import MicroVMConfig
+
+    monkeypatch.setenv("DO_MICROVM_SUBAGENT_ENV_PASSTHROUGH", "A")
+    assert MicroVMConfig.from_env().host_env_passthrough == ("A",)
+    monkeypatch.setenv("DO_MICROVM_AGENT_TRACING", "true")
+    config = MicroVMConfig.from_env()
+    assert config.agent_tracing and config.host_env_passthrough[0] == "A"
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "ls")
+    env = build_host_env(HostSpec(graph_id="g"), "t", passthrough=config.host_env_passthrough)
+    assert env["LANGSMITH_TRACING"] == "true" and env["LANGSMITH_API_KEY"] == "ls" and "LANGSMITH_PROJECT" not in env
