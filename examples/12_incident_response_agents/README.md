@@ -231,6 +231,10 @@ DO_MODEL_ACCESS_KEY=...
 DO_ACTION_GATEWAY_TOKEN=...          # a personal access token authorized for Action Gateway
 DO_ACTION_GATEWAY_ACTOR_ID=...
 DO_INCIDENT_REPO=owner/name          # the public demo repository
+# optional, LangSmith traces of every host (see above):
+# DO_MICROVM_AGENT_TRACING=true
+# LANGSMITH_TRACING=true
+# LANGSMITH_API_KEY=...
 ```
 
 `DO_ACTION_GATEWAY_TOKEN` is a [personal access token](https://docs.digitalocean.com/reference/api/create-personal-access-token/) authorized for Action Gateway ([quickstart](https://docs.digitalocean.com/products/managed-agents/action-gateway/quickstart/)).
