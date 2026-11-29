@@ -527,8 +527,8 @@ class SubAgentGateway(HostLifecycle):
 
         A deepagents supervisor names its thread in the task thread's metadata (`parent_thread_id`) and in each run's
         `configurable.deepagents_parent`. The run's `config.metadata` then gets `conversation_id` (the supervisor's
-        thread: LangSmith groups the traces of one conversation by it, whatever `thread_id` the host's Agent Server
-        sets, which is the task's), `parent_thread_id`, `task_thread_id` and `subagent` (the assistant). Metadata the
+        thread: LangSmith groups the traces of one conversation by it; the host's Agent Server sets `thread_id` to the
+        task's thread), `parent_thread_id`, `task_thread_id` and `subagent` (the assistant). Metadata the
         request sets itself is kept. A run whose request names no supervisor, such as
         one an approver starts on the task's thread, uses the supervisor this gateway saw for that thread.
         """

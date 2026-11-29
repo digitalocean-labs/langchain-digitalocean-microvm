@@ -204,7 +204,7 @@ LANGSMITH_PROJECT=...      # unset: the project is `default`
 
 - Open <https://smith.langchain.com>, sign in and open the project named in `LANGSMITH_PROJECT` (`default` when it is unset).
 - **Local mode:** each host is a process of this machine that inherits the console's environment, so the commander and every specialist are traced.
-- **Real mode:** a host is a MicroVM, so set `DO_MICROVM_AGENT_TRACING=true` as well. The relay copies the `LANGSMITH_*` variables into the commander's host and the commander's gateway into each specialist's host (the key is then in those MicroVMs; they need to reach `api.smith.langchain.com`). The gateway runs in the commander's host, whose image contains the package: build it from this version of the package (`scripts/setup_examples.py --examples 12`).
+- **Real mode:** a host is a MicroVM, so set `DO_MICROVM_AGENT_TRACING=true` as well. The relay copies the `LANGSMITH_*` variables into the commander's host and the commander's gateway into each specialist's host (the key is then in those MicroVMs; they need to reach `api.smith.langchain.com`). The gateway runs in the commander's host, and that image contains the package (`scripts/setup_examples.py --examples 12` rebuilds it).
 - **Threads:** the gateway tags each specialist run with the commander's thread id (the incident's thread) as `conversation_id`, so one incident is one thread in LangSmith's Threads tab, with a trace per run of the commander and of each specialist.
 
 ## Run (real mode)
