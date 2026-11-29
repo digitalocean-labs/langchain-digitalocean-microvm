@@ -18,6 +18,18 @@ from dataclasses import dataclass, field
 SONNET, HAIKU = "anthropic-claude-4.6-sonnet", "anthropic-claude-haiku-4.5"
 
 
+def trace_metadata(agent: str, environ: dict[str, str] | None = None) -> dict[str, str]:
+    """The metadata of an agent's LangSmith traces: `thread_id` is the incident's thread on its host, so the commander's and
+    every specialist's traces form one LangSmith thread (a specialist's own task thread would otherwise group its traces)."""
+    environ = os.environ if environ is None else environ
+    metadata = {"agent": agent}
+    if environ.get("DO_INCIDENT_ID"):
+        metadata["incident"] = environ["DO_INCIDENT_ID"]
+    if environ.get("DO_INCIDENT_THREAD"):
+        metadata["thread_id"] = environ["DO_INCIDENT_THREAD"]
+    return metadata
+
+
 def inference_model(default: str) -> str:
     """The Serverless Inference model for a role whose default is `default` (SONNET: the strong slot, else the common one)."""
     variable = "DO_INFERENCE_STRONG_MODEL" if default == SONNET else "DO_INFERENCE_MODEL"

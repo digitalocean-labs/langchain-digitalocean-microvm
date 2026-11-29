@@ -54,6 +54,7 @@ from roles import (
     Role,
     broker_token_name,
     inference_model,
+    trace_metadata,
 )
 
 from langchain_digitalocean_microvm import EgressPolicy
@@ -69,7 +70,11 @@ OUTPUTS = HERE / "outputs"
 GRAPH = "incident_commander"  # host/langgraph.json
 MAX_TOKENS = 16000
 # What a specialist's host gets, besides its own model: the service, and in local mode the simulated world.
-SHARED_ENV = ("DO_INCIDENT_URL", "DO_INCIDENT_DROPLET_ID", "DO_INCIDENT_REPO", "DO_INCIDENT_WORLD_URL")
+SHARED_ENV = ("DO_INCIDENT_URL", "DO_INCIDENT_DROPLET_ID", "DO_INCIDENT_REPO", "DO_INCIDENT_WORLD_URL", "DO_INCIDENT_ID",
+              "DO_INCIDENT_THREAD")
+# LangSmith tracing: with these set, a specialist's host sends its traces (the host's runs carry the incident's thread id as
+# metadata, see trace_metadata).
+LANGSMITH_ENV = ("LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT", "LANGSMITH_ENDPOINT", "LANGSMITH_WORKSPACE_ID")
 # The model credentials, by path: with DO_MODEL_ACCESS_KEY the host gets only that key; without it, the model
 # (EXAMPLES_MODEL, or EXAMPLES_STRONG_MODEL for a role that defaults to Sonnet) and the provider's own key.
 PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY", "COHERE_API_KEY")
@@ -88,7 +93,7 @@ def role_env(role: Role, environ: dict[str, str] | None = None, *, key_as_creden
     `key_as_credential` the model key is a placeholder (the key is the host's outbound credential, see role_spec)."""
     environ = dict(os.environ if environ is None else environ)
     brokered = role.name in BROKERED
-    names = SHARED_ENV + (BROKER_ENV if brokered else ())
+    names = SHARED_ENV + LANGSMITH_ENV + (BROKER_ENV if brokered else ())
     env = {"SUBAGENT_MODEL": role.model_id, **{name: environ[name] for name in names if environ.get(name)}}
     if environ.get("DO_MODEL_ACCESS_KEY"):
         env["DO_MODEL_ACCESS_KEY"] = MODEL_KEY_PLACEHOLDER if key_as_credential else environ["DO_MODEL_ACCESS_KEY"]
@@ -219,7 +224,7 @@ def build_commander(**kwargs: Any) -> Any:
         middleware=[gateway.middleware()],  # starts the gateway on the first turn
         name="incident-commander",
         **kwargs,
-    )
+    ).with_config(metadata=trace_metadata("incident-commander"))
 
 
 def cleanup() -> list[str]:

@@ -148,7 +148,7 @@ OVER = ("success", "error", "cancelled", "timeout")
 # What the commander needs in its host: the MicroVMs API for its specialists' hosts, the models, the service, the specialists'
 # image, and the Remediator's gateway (passed on to its host only).
 # No DO_ACTION_GATEWAY_*: the gateway token stays in the relay (its broker), in neither the commander's host nor a specialist's.
-HOST_ENV_PREFIXES = ("DO_MICROVM_", "DO_INCIDENT_", "DO_INFERENCE_", "EXAMPLES_")
+HOST_ENV_PREFIXES = ("DO_MICROVM_", "DO_INCIDENT_", "DO_INFERENCE_", "EXAMPLES_", "LANGSMITH_")
 HOST_ENV_NAMES = ("DO_MODEL_ACCESS_KEY", "ANTHROPIC_API_KEY")
 # Not for the host: the agent-host settings (they configure this relay's hosts), the commander's image, the relay's secrets and
 # the broker's settings (the relay sets the incident's broker variables itself, see Relay.spec_for).
@@ -825,7 +825,8 @@ class Relay:
 
     def spec_for(self, incident: str) -> HostSpec:
         """The commander's host for one incident: the relay's spec, plus the incident's id and its broker variables."""
-        env = {**self.spec.env, "DO_INCIDENT_ID": incident, **(self.broker.env(incident) if self.broker else {})}
+        env = {**self.spec.env, "DO_INCIDENT_ID": incident, "DO_INCIDENT_THREAD": thread_id_for(incident),
+               **(self.broker.env(incident) if self.broker else {})}
         return dataclasses.replace(self.spec, env=env)
 
     # -- alerts -----------------------------------------------------------------------------------

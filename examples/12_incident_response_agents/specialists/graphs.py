@@ -49,6 +49,7 @@ from roles import (  # noqa: E402
     BY_NAME,
     Role,
     bare,
+    trace_metadata,
 )
 
 DEFAULT_WORKDIR = "/work"  # the agent-host image's SUBAGENT_WORKDIR
@@ -309,8 +310,9 @@ async def make_graph(name: str, config: RunnableConfig) -> Any:
         tools = actions
 
     def build() -> Any:  # the backend resolves its root on disk: in a thread, as the Agent Server refuses blocking calls
-        return create_deep_agent(model=model(), tools=tools, system_prompt=PROMPTS[name] + UNTRUSTED + NO_INSTALL,
-                                 backend=FilesystemBackend(root_dir=root, virtual_mode=True), name=name)
+        agent = create_deep_agent(model=model(), tools=tools, system_prompt=PROMPTS[name] + UNTRUSTED + NO_INSTALL,
+                                  backend=FilesystemBackend(root_dir=root, virtual_mode=True), name=name)
+        return agent.with_config(metadata=trace_metadata(name))
 
     return await asyncio.to_thread(build)
 

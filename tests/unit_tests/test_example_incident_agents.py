@@ -97,6 +97,21 @@ def test_each_specialist_gets_its_own_model_and_only_its_own_way_to_the_gateway(
     assert agent.role_env(roles.BY_NAME["metrics"], environ)["SUBAGENT_MODEL"] == "another-model"
 
 
+def test_every_host_gets_the_langsmith_variables_and_the_incidents_thread_as_trace_metadata(example) -> None:
+    roles = importlib.import_module("roles")
+    agent = importlib.import_module("agent")
+    relay_module = importlib.import_module("relay")
+    tracing = {"LANGSMITH_TRACING": "true", "LANGSMITH_API_KEY": "ls", "LANGSMITH_PROJECT": "p"}
+    environ = {"DO_MODEL_ACCESS_KEY": "k", "DO_INCIDENT_ID": "abcd1234", "DO_INCIDENT_THREAD": "thread-1", **tracing}
+    for role in roles.ROLES:
+        env = agent.role_env(role, environ)
+        assert {name: env[name] for name in tracing} == tracing
+        assert env["DO_INCIDENT_ID"] == "abcd1234" and env["DO_INCIDENT_THREAD"] == "thread-1"
+    assert {k: v for k, v in relay_module.host_env(tracing).items()} == tracing
+    assert roles.trace_metadata("infra", environ) == {"agent": "infra", "incident": "abcd1234", "thread_id": "thread-1"}
+    assert roles.trace_metadata("infra", {}) == {"agent": "infra"}
+
+
 def test_a_specialists_host_gets_the_model_key_or_the_examples_model_never_both(example) -> None:
     roles = importlib.import_module("roles")
     agent = importlib.import_module("agent")

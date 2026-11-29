@@ -22,6 +22,7 @@
 
 **Fixed**
 
+- Example 12: LangSmith tracing in real mode. The commander's and the specialists' MicroVM hosts get the `LANGSMITH_*` variables, and every agent's traces carry the incident's thread id as metadata, so an incident is one LangSmith thread.
 - Agent hosts: a host whose task waits for a human (its run ended in an `interrupt()`) is no longer deleted after `release_after` or evicted at the MicroVM limit, which lost the waiting thread and its interrupt; `paused_ttl` still applies.
 
 ## 0.2.2
