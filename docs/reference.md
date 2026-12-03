@@ -28,8 +28,13 @@ exec API, within its limits per command and per team
 ([Limits](https://docs.digitalocean.com/products/microvms/details/limits/#command-and-console-limits)). Each command runs under a small shell wrapper
 that waits up to 50 s: short commands cost one API call; longer ones keep
 running detached and are polled, and a timed-out command's whole process
-group is killed (exit 124). Files move as base64 in chunks, with payloads in
-separate argv elements because Linux caps one argument at 128 KiB.
+group is killed (exit 124). Files move through the file API (`PUT|GET /v2/microvms/{id}/files`: one
+regular file of up to 64 MiB per call, SHA-256 checked, needs the `microvm:update` scope) when
+`GET /v2/microvms/options` lists `file_transfer` as enabled; an upload above `file_part` (8 MiB) is sent as
+several part files that one exec call joins, and a missing parent directory is created with one exec call.
+Without the feature, after a 403 from the file API, or for a file the API refuses (a directory, a symlink
+destination, a file over the cap), files move as base64 in chunks, with payloads in separate argv elements
+because Linux caps one argument at 128 KiB. `ExecTransport(file_api=False)` always uses base64.
 `endpoint.py` (`EndpointTransport`, the default, `DO_MICROVM_TRANSPORT=endpoint`) talks
 to a small server inside the MicroVM (`sandbox_server.py`, standard library
 only) through the MicroVM's HTTPS endpoint instead, so commands and files do

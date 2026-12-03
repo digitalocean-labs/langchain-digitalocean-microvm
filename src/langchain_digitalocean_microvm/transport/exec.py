@@ -15,9 +15,12 @@ SandboxTransport:
   not keeps running detached; the transport then polls the job directory
   every `poll_interval` seconds until it finishes or `timeout` elapses, at
   which point the job is killed and exit code 124 is returned.
-- put_file()/get_file(): base64 through exec, in chunks sized to stay under
-  the request and output limits. A file up to `read_chunk` bytes is read in
-  one call.
+- put_file()/get_file(): through the file API (`PUT|GET /v2/microvms/{id}/files`)
+  when the team has the `file_transfer` feature, else base64 through exec, in
+  chunks sized to stay under the request and output limits (a file up to
+  `read_chunk` bytes is read in one call). The file API moves one file of at most
+  64 MiB per call; uploads above `file_part` bytes go as several part files that
+  one exec call joins into the destination.
 
 Payloads (the command text, file chunks) travel base64-encoded as separate
 positional arguments after the script (`sh -c <script> _ <part> <part> ...`),
@@ -34,7 +37,9 @@ argument (> `_INLINE_COMMAND_BYTES`) is written to `<job>/cmd` first.
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
+import posixpath
 import secrets
 import shlex
 import time
@@ -43,6 +48,7 @@ from collections.abc import Callable
 from langchain_digitalocean_microvm.client import DEFAULT_BASE_URL, MicroVMClient
 from langchain_digitalocean_microvm.exceptions import (
     MicroVMClientError,
+    MicroVMFileError,
     MicroVMNotFoundError,
 )
 from langchain_digitalocean_microvm.models import ExecResult
@@ -70,9 +76,14 @@ _EXIT_IS_DIR = 47
 _ARG_CHARS = 96_000  # per positional argument: well under MAX_ARG_STRLEN (131072)
 _PAYLOAD_CHARS = 880_000  # base64 chars per exec request: under the API's 1 MiB body limit
 _INLINE_COMMAND_BYTES = 100_000  # decoded command run as `sh -c <cmd>`: one argv element, so < 128 KiB
+FILE_PART = 8 * 1024 * 1024  # bytes per file API call
 _TRUNCATED_NOTE = "[output truncated by the MicroVM exec API at 4 MiB]"
 
 _PICK_SHELL = 'if command -v bash >/dev/null 2>&1; then __sh=bash; else __sh=sh; fi'
+
+
+class _FileApiUnavailable(Exception):
+    """The file API cannot serve this call; the caller falls back to exec."""
 
 
 def _split_args(encoded: str) -> list[str]:
@@ -143,6 +154,8 @@ class ExecTransport(SandboxTransport):
         poll_interval: float = 3.0,
         write_chunk: int = 640 * 1024,
         read_chunk: int = 2 * 1024 * 1024,
+        file_api: bool | None = None,
+        file_part: int = FILE_PART,
         job_root: str = JOB_ROOT,
         job_id: Callable[[], str] = lambda: secrets.token_hex(8),
         sleep: Callable[[float], None] = time.sleep,
@@ -156,6 +169,8 @@ class ExecTransport(SandboxTransport):
         self._poll_interval = poll_interval
         self._write_chunk = write_chunk
         self._read_chunk = read_chunk
+        self._file_api = file_api  # None: on when GET /microvms/options lists `file_transfer` as enabled
+        self._file_part = file_part
         self._job_root = job_root.rstrip("/")
         self._job_id = job_id
         self._sleep = sleep
@@ -227,7 +242,91 @@ class ExecTransport(SandboxTransport):
 
     # ------------------------------------------------------------------ files
 
+    def _use_file_api(self) -> bool:
+        if self._file_api is None:
+            try:
+                features = self._client.options().get("features") or [] if self._client is not None else []
+            except MicroVMClientError:
+                features = []
+            self._file_api = any(
+                isinstance(f, dict) and f.get("name") == "file_transfer" and f.get("enabled") for f in features
+            )
+        return self._file_api
+
     def put_file(self, path: str, content: bytes) -> None:
+        if self._use_file_api():
+            try:
+                self._put_file_api(path, content)
+                return
+            except _FileApiUnavailable:
+                pass
+        self._put_file_exec(path, content)
+
+    def get_file(self, path: str) -> bytes:
+        if self._use_file_api():
+            try:
+                return self._get_file_api(path)
+            except _FileApiUnavailable:
+                pass
+        return self._get_file_exec(path)
+
+    def _file_api_error(self, exc: MicroVMFileError, path: str, verb: str) -> Exception:
+        """The transport error for a failed file API call, or `_FileApiUnavailable` to fall back to exec."""
+        if exc.status_code == 404:
+            return TransportFileNotFoundError(f"cannot {verb} {path}: no such file or directory")
+        if exc.status_code == 403:  # a missing scope, the feature, or access to this file in the container
+            logger.info("The file API answered 403 (%s); using exec for files in this transport", exc.message)
+            self._file_api = False
+            return _FileApiUnavailable()
+        if exc.status_code in (409, 413):  # a directory, a symlink, an old MicroVM, a file over the cap
+            return _FileApiUnavailable()
+        return TransportError(f"cannot {verb} {path}: {exc}")
+
+    def _api_upload(self, path: str, data: bytes) -> None:
+        client, microvm_id = self._client, self._microvm_id
+        if client is None or microvm_id is None:
+            raise TransportError("ExecTransport is not connected")
+        for attempt in (1, 2):
+            try:
+                client.upload_file(microvm_id, path, data)
+                return
+            except MicroVMFileError as exc:
+                if exc.status_code == 404 and attempt == 1:  # the parent directory is missing
+                    made = self._exec(["mkdir", "-p", posixpath.dirname(path) or "/"])
+                    if made.exit_code == 0:
+                        continue
+                raise self._file_api_error(exc, path, "write") from exc
+            except MicroVMClientError as exc:
+                raise TransportError(f"cannot write {path}: {exc}") from exc
+
+    def _put_file_api(self, path: str, content: bytes) -> None:
+        if len(content) <= self._file_part:
+            self._api_upload(path, content)
+            return
+        stem = f"{path}.part-{self._job_id()}"
+        parts = [f"{stem}-{i}" for i in range((len(content) + self._file_part - 1) // self._file_part)]
+        try:
+            for i, name in enumerate(parts):
+                self._api_upload(name, content[i * self._file_part : (i + 1) * self._file_part])
+            join = 'dest=$1; shift; tmp="$dest.tmp-$$"; cat "$@" > "$tmp" && mv "$tmp" "$dest"; rc=$?; rm -f "$@" "$tmp"; exit $rc'
+            self._raise_for_file_error(self._exec(["sh", "-c", join, "_", path, *parts]), path, "write")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self._exec(["rm", "-f", *parts])
+            raise
+
+    def _get_file_api(self, path: str) -> bytes:
+        client, microvm_id = self._client, self._microvm_id
+        if client is None or microvm_id is None:
+            raise TransportError("ExecTransport is not connected")
+        try:
+            return client.download_file(microvm_id, path)
+        except MicroVMFileError as exc:
+            raise self._file_api_error(exc, path, "read") from exc
+        except MicroVMClientError as exc:
+            raise TransportError(f"cannot read {path}: {exc}") from exc
+
+    def _put_file_exec(self, path: str, content: bytes) -> None:
         quoted = shlex.quote(path)
         chunks = [content[i : i + self._write_chunk] for i in range(0, len(content), self._write_chunk)] or [b""]
         for index, chunk in enumerate(chunks):
@@ -242,7 +341,7 @@ class ExecTransport(SandboxTransport):
             script = f"{prepare}printf '%s' \"$@\" | base64 -d {redirect} {quoted}"
             self._raise_for_file_error(self._exec(["sh", "-c", script, "_", *_split_args(encoded)]), path, "write")
 
-    def get_file(self, path: str) -> bytes:
+    def _get_file_exec(self, path: str) -> bytes:
         quoted = shlex.quote(path)
         head = (
             f"[ -e {quoted} ] || exit {_EXIT_NOT_FOUND}; [ -d {quoted} ] && exit {_EXIT_IS_DIR}; "

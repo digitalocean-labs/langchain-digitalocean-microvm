@@ -4,6 +4,7 @@
 
 **Added**
 
+- `MicroVMClient.upload_file` and `download_file` (`PUT|GET /v2/microvms/{id}/files`) and `MicroVMFileError`. `ExecTransport` uses them for files when the team's options list `file_transfer` as enabled, and falls back to base64 over exec otherwise (`ExecTransport(file_api=False)` forces it). Uploads above 8 MiB go as part files joined by one exec call.
 - `MicroVMConfig.agent_tracing` (`DO_MICROVM_AGENT_TRACING`): copies the supervisor's `LANGSMITH_*` variables into each agent host. The gateway sets `conversation_id`, `parent_thread_id`, `task_thread_id` and `subagent` in the `config.metadata` of each run it forwards for a deepagents supervisor, so the supervisor's and its subagents' traces form one LangSmith thread.
 - Example 12: on MicroVMs, each specialist's host gets the model key as an outbound credential for the inference endpoint (its environment holds a placeholder).
 

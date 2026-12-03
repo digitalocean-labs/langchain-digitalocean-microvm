@@ -48,6 +48,7 @@ from langchain_digitalocean_microvm.exceptions import (
     MicroVMAlreadyExistsError,
     MicroVMAPIError,
     MicroVMClientError,
+    MicroVMFileError,
     MicroVMForbiddenError,
     MicroVMNotFoundError,
     MicroVMRateLimitError,
@@ -68,6 +69,7 @@ from langchain_digitalocean_microvm.status import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.digitalocean.com/v2"
+FILE_TIMEOUT = 600.0  # seconds for one file transfer; the API ends a transfer after 10 minutes
 
 # Every MicroVM this client creates carries MANAGED_TAG (bulk scans, cleanup
 # scripts). Exported so provider.py and cleanup tooling use the same value.
@@ -110,6 +112,8 @@ def _operation(method: str, path: str) -> str:
         if method == "GET":
             return "get checkpoint" if len(parts) > 1 else "list checkpoints"
         return f"{method.lower()} checkpoint"
+    if len(parts) > 1 and parts[1] == "files":
+        return "upload file" if method == "PUT" else "download file"
     if len(parts) > 1:  # exec, pause, resume, checkpoints (create)
         return "create checkpoint" if parts[1] == "checkpoints" else parts[1]
     return {"GET": "get", "DELETE": "delete"}.get(method, method.lower())
@@ -261,7 +265,7 @@ class MicroVMClient:
 
     # ------------------------------------------------------------------ plumbing
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def _request(self, method: str, path: str, *, file_errors: bool = False, **kwargs: Any) -> httpx.Response:
         attempt = 0
         operation = _operation(method, path)
         while True:
@@ -275,6 +279,8 @@ class MicroVMClient:
             logger.info("MicroVMs API %s -> %s; retrying in %.1fs", operation, response.status_code, delay)
             self._sleep(delay)
             attempt += 1
+        if file_errors and not response.is_success:
+            raise MicroVMFileError(response.status_code, _error_message(response))
         self._raise_for_status(response)
         return response
 
@@ -482,6 +488,35 @@ class MicroVMClient:
             exit_code=int(data.get("exit_code", -1)),
             truncated=bool(data.get("truncated", False)),
         )
+
+    def upload_file(self, microvm_id: str, path: str, content: bytes, *, mode: str | None = None) -> dict[str, Any]:
+        """PUT .../files: write one regular file (absolute `path`, parent directory present) into the workload.
+
+        The request carries the content's SHA-256, which the API verifies before replacing the file. Returns
+        `path`, `size_bytes`, `sha256`, `mode`, `uid` and `gid`. Needs the `microvm:update` scope, and the
+        `file_transfer` feature in `options()`. A non-2xx answer raises `MicroVMFileError`.
+        """
+        params = {"path": path, "sha256": hashlib.sha256(content).hexdigest()}
+        if mode is not None:
+            params["mode"] = mode
+        response = self._request(
+            "PUT", f"/microvms/{microvm_id}/files", params=params, content=content,
+            headers={"Content-Type": "application/octet-stream"}, timeout=FILE_TIMEOUT, file_errors=True,
+        )
+        return dict(response.json())
+
+    def download_file(self, microvm_id: str, path: str) -> bytes:
+        """GET .../files: the content of one regular file; raises `MicroVMFileError` on a non-2xx answer.
+
+        The body is compared with the `X-Checksum-Sha256` header when the answer carries one.
+        """
+        response = self._request(
+            "GET", f"/microvms/{microvm_id}/files", params={"path": path}, timeout=FILE_TIMEOUT, file_errors=True
+        )
+        expected = response.headers.get("x-checksum-sha256")
+        if expected and hashlib.sha256(response.content).hexdigest() != expected.lower():
+            raise MicroVMClientError(f"Downloaded {path} from MicroVM {microvm_id}: the content does not match its checksum")
+        return response.content
 
     def options(self) -> dict[str, Any]:
         """GET /microvms/options: default region, sizes (with availability), account limits."""
