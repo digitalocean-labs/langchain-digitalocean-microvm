@@ -713,7 +713,7 @@ users or deployments sharing a team do not touch each other's MicroVMs. With a n
 
 Without a namespace nothing changes: the names above carry no `ns` part, the store is `gateway.sqlite`,
 and a MicroVM with no namespace tag belongs to the default namespace. Setting a namespace later does not
-move existing MicroVMs: tags cannot be changed after creation and the names differ, so they stay in the
+move existing MicroVMs: the package sets tags and names at creation and does not change them, and the names differ, so they stay in the
 default namespace and are no longer found by their sandbox id.
 Sandbox templates (`microvm-template-…`) are content-addressed and shared by every namespace
 (their build MicroVM carries the namespace tag).

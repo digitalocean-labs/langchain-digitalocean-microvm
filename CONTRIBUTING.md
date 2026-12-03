@@ -73,8 +73,8 @@ current when you change how many MicroVMs an example creates.
 ## Documentation
 
 Write for a reader who has just cloned the repository: what the package does, what it needs to
-run, how it behaves. Describe service limits as current behaviour ("the API has no update endpoint,
-so X is fixed at create"), not as a history of what changed or failed, and leave dated run
+run, how it behaves. Describe service limits as current behaviour ("the environment is fixed at
+create, so X"), not as a history of what changed or failed, and leave dated run
 results out.
 
 ## Pull requests

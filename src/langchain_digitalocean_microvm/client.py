@@ -11,8 +11,9 @@ Facts the rest of the package relies on:
 - Base path /v2/microvms; envelopes `microvm`, `microvms`, `checkpoint`,
   `checkpoints`; list endpoints paginate (`page`, `per_page` <= 200,
   `links.pages.next`).
-- Everything is set at create time (image, size, env, tags, ports, idle
-  timeout, auto-resume, outbound policy); there is no update endpoint.
+- The package sets everything at create time (image, size, env, tags, ports,
+  idle timeout, auto-resume, outbound policy). `PATCH /microvms/{id}` changes
+  only the name, tags and idle timeout; this client has no method for it.
 - POST .../pause and .../resume return when the change completes and are
   idempotent, but their response body carries `"tags": []` even for a
   tagged MicroVM, so callers get a fresh GET instead. That GET can still
