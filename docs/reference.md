@@ -77,8 +77,7 @@ same inputs reuse an AVAILABLE checkpoint and any change builds a new one. It re
 `get_or_create(sandbox_id, template=t)` creates a missing sandbox from the checkpoint (it
 inherits image, size, region, port and environment; `DO_MICROVM_IMAGE` is not needed) and
 reuses an existing one unchanged. `find_template(name, setup=..., seed_files=...)` returns the template
-those inputs would reuse, or `None`, without building one; `delete_template(t)` deletes the checkpoint
-(and a kept temporary MicroVM, see [Outbound policy](#outbound-policy-egress-rules-and-credentials));
+those inputs would reuse, or `None`, without building one; `delete_template(t)` deletes the checkpoint;
 `scripts/delete_all.py --yes --include-templates --all-owners` deletes every `microvm-template-*` checkpoint
 (without `--include-templates` it keeps them; templates are shared by every user and namespace, so it needs
 `--all-owners`, and `--all-namespaces` once a namespace is set or other namespaces have MicroVMs on the team). Local mode stores a
@@ -132,14 +131,7 @@ policy = EgressPolicy.allow("pypi.org").with_credential("https://api.example.com
 - **Templates**: `build_template` creates its temporary MicroVM with the policy, so `setup` commands run
   under it: allow the hosts they download from (pip: `pypi.org` and `files.pythonhosted.org`). The policy
   is part of the template's hash (secrets through an HMAC keyed with the API token), so a changed secret
-  builds a new template. The service deletes a MicroVM's stored credentials with the MicroVM, and a
-  checkpoint whose credentials are gone cannot be restored; a template whose policy has credentials
-  therefore keeps its temporary MicroVM, paused (`microvm-template-build-*`; it counts against the team
-  limit). `delete_template` deletes both, and `scripts/delete_all.py` keeps both unless
-  `--include-templates`. For a checkpoint with credentials, `find_template` and `build_template` check
-  that the MicroVM it came from exists; when it does not, `find_template` returns `None` and
-  `build_template` deletes the checkpoint and builds a new one. A clone of it fails
-  with `CheckpointUnavailableError` (a `MicroVMNotFoundError`, so `TemplateCache` rebuilds the template).
+  builds a new template. The temporary MicroVM is deleted after the checkpoint, as without a policy.
 - **Inside the MicroVM**: outbound traffic goes through a platform proxy set in `HTTP_PROXY` and
   `HTTPS_PROXY`; only HTTP and HTTPS from clients that use those variables reach a destination (no SSH,
   database or other TCP and UDP connections). For a host with a credential the platform presents a
@@ -245,8 +237,7 @@ hosts.delete(host_id="task-123")
   inference endpoint the model key is not in the host: the platform sets the `Authorization` header of
   the host's requests to that URL prefix. Under an
   allowlist, allow every other host the graph calls (for tracing, `api.smith.langchain.com`); the
-  gateway's completion webhook is reached only when `webhook_base_url` is set. Warm start keeps the
-  golden host of a policy with credentials, paused (see design.md §4.9). A local host applies no
+  gateway's completion webhook is reached only when `webhook_base_url` is set. A local host applies no
   policy and logs a warning.
 - `resume` never recreates a `failed` host: its in-VM state is the point.
 - `MicroVMLifecycle.pause(sandbox_id=...)` exists alongside

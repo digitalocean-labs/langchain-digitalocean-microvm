@@ -75,7 +75,6 @@ from langchain_digitalocean_microvm.namespace import (
     namespaced_prefix,
 )
 from langchain_digitalocean_microvm.reconcile import (
-    checkpoint_restorable,
     connect_transport,
     settle_to_running,
 )
@@ -353,10 +352,7 @@ class MicroVMLifecycle:
 
         `egress` (default: `config.egress`) is the outbound policy of the
         temporary MicroVM, so `setup` runs under it, and every sandbox created
-        from the template inherits it. A policy with credentials keeps the
-        temporary MicroVM, paused: a checkpoint cannot be restored once the
-        MicroVM it came from is deleted with its credentials. `delete_template`
-        deletes it with the checkpoint.
+        from the template inherits it.
 
         Local mode copies a directory instead and does NOT run `setup` (the
         commands would run on this machine); only `seed_files` are applied.
@@ -387,15 +383,12 @@ class MicroVMLifecycle:
             return SandboxTemplate(name, key, key, built=False) if ready else None
         checkpoint_name = microvm_name(TEMPLATE_PREFIX, f"{name}-{digest}")
         for checkpoint in self._client_or_raise().list_checkpoints():
-            if checkpoint.name == checkpoint_name and checkpoint.available and self._restorable(checkpoint):
+            if checkpoint.name == checkpoint_name and checkpoint.available:
                 return SandboxTemplate(name, checkpoint_name, checkpoint.id, built=False)
         return None
 
-    def _restorable(self, checkpoint: Checkpoint) -> bool:
-        return checkpoint_restorable(self._client_or_raise(), checkpoint)
-
     def delete_template(self, template: SandboxTemplate) -> None:
-        """Delete a template's checkpoint, and the MicroVM it was taken from if that was kept.
+        """Delete a template's checkpoint.
 
         Sandboxes created from it are not affected.
         """
@@ -411,25 +404,8 @@ class MicroVMLifecycle:
         self._delete_template_checkpoint(checkpoint)
 
     def _delete_template_checkpoint(self, checkpoint: Checkpoint) -> None:
-        """Delete a template checkpoint, then its origin MicroVM if one was kept (a policy with credentials)."""
-        client = self._client_or_raise()
-        try:
-            client.delete_checkpoint(checkpoint.id)
-        except MicroVMNotFoundError:
-            pass
-        if checkpoint.microvm_id is None:
-            return
-        try:
-            origin = client.get(checkpoint.microvm_id)
-        except MicroVMNotFoundError:
-            return
-        if origin.name.startswith(f"{TEMPLATE_BUILD_PREFIX}-") and origin.status not in (
-            MicroVMStatus.TERMINATING, MicroVMStatus.TERMINATED
-        ):
-            try:
-                client.delete(origin.id)
-            except MicroVMNotFoundError:
-                pass
+        with contextlib.suppress(MicroVMNotFoundError):
+            self._client_or_raise().delete_checkpoint(checkpoint.id)
 
     async def abuild_template(self, name: str, **kwargs: Any) -> SandboxTemplate:
         return await asyncio.to_thread(lambda: self.build_template(name, **kwargs))
@@ -590,10 +566,7 @@ class MicroVMLifecycle:
             for checkpoint in existing:
                 if not checkpoint.available:
                     continue
-                if self._restorable(checkpoint):
-                    return SandboxTemplate(name, checkpoint_name, checkpoint.id, built=False)
-                logger.warning("Template %r: the MicroVM it was taken from is gone with its credentials; rebuilding", name)
-                self._delete_template_checkpoint(checkpoint)
+                return SandboxTemplate(name, checkpoint_name, checkpoint.id, built=False)
 
         build_name = microvm_name(TEMPLATE_BUILD_PREFIX, f"{name}-{digest}")
         state = client.get_by_name(build_name)  # left over from an interrupted build
@@ -609,7 +582,6 @@ class MicroVMLifecycle:
                     tags=[MANAGED_TAG, TEMPLATE_PREFIX, *namespace_tags(self.config.namespace)],
                     egress_policy=egress.for_image(self.config.image or "") if egress is not None else None,
                 )
-        keep_origin = False
         try:
             with self._create_slot():
                 state, _ = settle_to_running(
@@ -639,18 +611,10 @@ class MicroVMLifecycle:
                 if attempt == 2:
                     raise SandboxError(f"template {name!r}: checkpoint {checkpoint.id} ended {checkpoint.status} ({reason})")
                 logger.warning("Template %r: checkpoint %s failed (%s); trying again", name, checkpoint.id, reason)
-            # Deleting the origin would delete its stored credentials, and its checkpoints could no longer be restored.
-            keep_origin = bool(egress is not None and egress.credentials)
-            if keep_origin:
-                try:
-                    client.pause(state.id, timeout=self.config.ready_timeout)
-                except Exception:  # noqa: BLE001 - the template is ready; the MicroVM also pauses when idle
-                    logger.warning("Could not pause the origin MicroVM of template %r", name, exc_info=True)
             return SandboxTemplate(name, checkpoint_name, checkpoint.id, built=True)
         finally:
             try:
-                if not keep_origin:
-                    client.delete(state.id)  # the checkpoint outlives it
+                client.delete(state.id)  # the checkpoint outlives it
             except MicroVMNotFoundError:
                 pass
             except Exception:  # noqa: BLE001 - must not mask the build's own outcome

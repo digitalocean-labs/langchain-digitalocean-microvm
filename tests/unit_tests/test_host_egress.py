@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -15,8 +14,6 @@ from langchain_digitalocean_microvm import EgressPolicy, MicroVMConfig
 from langchain_digitalocean_microvm.agent_host import HostSpec
 from langchain_digitalocean_microvm.agent_host.host import GOLDEN_PREFIX
 from langchain_digitalocean_microvm.agent_host.local import LocalDevServerHost
-from langchain_digitalocean_microvm.agent_host.sweeper import plan_sweep
-from langchain_digitalocean_microvm.status import MicroVMStatus
 
 MODEL = EgressPolicy.allow_all().with_credential("https://inference.do-ai.run/v1", secret="model-key")
 SPEC = HostSpec(graph_id="researcher", env={"DO_MODEL_ACCESS_KEY": "set-by-the-platform"}, egress=MODEL)
@@ -45,7 +42,7 @@ def test_from_env_reads_the_agent_pair(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.agent_egress == MODEL and config.egress is None
 
 
-def test_warm_start_with_credentials_keeps_the_golden_vm_paused(tmp_path: Path) -> None:
+def test_warm_start_with_credentials_deletes_the_golden_vm(tmp_path: Path) -> None:
     client = FakeMicroVMClient()
     host, _ = make_warm(client, tmp_path)
 
@@ -54,8 +51,7 @@ def test_warm_start_with_credentials_keeps_the_golden_vm_paused(tmp_path: Path) 
 
     golden, clone1, clone2 = client.created
     assert golden["egress_policy"] == MODEL and clone1["egress_policy"] is None and clone2["checkpoint_id"]
-    golden_vm = next(s for s in client.live() if s.name.startswith(GOLDEN_PREFIX))
-    assert golden_vm.status is MicroVMStatus.PAUSED and len(client._checkpoints) == 1
+    assert not any(s.name.startswith(GOLDEN_PREFIX) for s in client.live()) and len(client._checkpoints) == 1
 
 
 def test_warm_start_without_credentials_deletes_the_golden_vm(tmp_path: Path) -> None:
@@ -75,43 +71,6 @@ def test_the_policy_is_part_of_the_golden_name(tmp_path: Path) -> None:
             "https://inference.do-ai.run/v1", secret="rotated")), image, size),
     }
     assert len(names) == 3
-
-
-def test_a_golden_checkpoint_whose_vm_is_gone_is_rebuilt(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    client = FakeMicroVMClient()
-    host, _ = make_warm(client, tmp_path)
-    host.get_or_create(host_id="h1", spec=SPEC)
-    golden_vm = next(s for s in client.live() if s.name.startswith(GOLDEN_PREFIX))
-    old = next(iter(client._checkpoints))
-    client.delete(golden_vm.id)
-
-    with caplog.at_level(logging.WARNING):
-        host.get_or_create(host_id="h2", spec=SPEC)
-
-    assert "rebuilding" in caplog.text
-    assert old not in {c.id for c in client.list_checkpoints() if c.microvm_id == golden_vm.id}
-    assert client.created[-1]["checkpoint_id"]  # h2 is a clone of the new checkpoint, not a cold host
-
-
-def test_the_sweeper_keeps_a_golden_vm_while_its_checkpoint_is_kept(tmp_path: Path) -> None:
-    client = FakeMicroVMClient()
-    host, _ = make_warm(client, tmp_path)
-    host.get_or_create(host_id="h1", spec=SPEC)
-    golden_vm = next(s for s in client.live() if s.name.startswith(GOLDEN_PREFIX))
-    created = datetime(2026, 1, 1, tzinfo=UTC)
-    now = created.timestamp() + 3600
-
-    from dataclasses import replace
-
-    for cid, cp in list(client._checkpoints.items()):
-        client._checkpoints[cid] = replace(cp, created_at=created)
-    client._microvms[golden_vm.id] = replace(client._microvms[golden_vm.id], created_at=created)
-
-    plan = plan_sweep(client, store=None, now=now, checkpoint_ttl=24 * 3600, golden_build_timeout=60)
-    assert golden_vm.id in {i.id for i in plan.kept} and not plan.delete_checkpoints
-
-    plan = plan_sweep(client, store=None, now=created.timestamp() + 48 * 3600, checkpoint_ttl=24 * 3600)
-    assert golden_vm.id in {i.id for i in plan.delete_microvms} and len(plan.delete_checkpoints) == 1
 
 
 def test_a_local_host_warns_that_the_policy_is_not_applied(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

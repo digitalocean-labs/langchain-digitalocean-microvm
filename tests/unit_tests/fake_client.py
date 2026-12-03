@@ -38,7 +38,6 @@ from typing import Any
 from langchain_digitalocean_microvm.client import MANAGED_TAG
 from langchain_digitalocean_microvm.egress import EgressPolicy
 from langchain_digitalocean_microvm.exceptions import (
-    CheckpointUnavailableError,
     MicroVMAlreadyExistsError,
     MicroVMAPIError,
     MicroVMClientError,
@@ -195,11 +194,6 @@ class FakeMicroVMClient:
             checkpoint = self._checkpoints.get(checkpoint_id)
             if checkpoint is None or not checkpoint.available:
                 raise MicroVMAPIError(400, "checkpoint not available")
-            origin = self._microvms.get(checkpoint.microvm_id or "")
-            if checkpoint.has_credentials and (origin is None or origin.status in _GONE):
-                raise CheckpointUnavailableError(
-                    "the origin MicroVM's egress credentials are incomplete; this checkpoint cannot be restored"
-                )
             region, size = checkpoint.region, checkpoint.size
         if self.fail_next_create:
             self.fail_next_create = False
