@@ -29,6 +29,8 @@ from langchain_digitalocean_microvm.client import (
 from langchain_digitalocean_microvm.exceptions import (
     MicroVMAlreadyExistsError,
     MicroVMAPIError,
+    MicroVMClientError,
+    MicroVMFileError,
     MicroVMForbiddenError,
     MicroVMNotFoundError,
     MicroVMRateLimitError,
@@ -365,3 +367,44 @@ def test_size_parsing_and_validation() -> None:
         MicroVMSize.parse("4vcpu-8gb")
     with pytest.raises(ValueError, match="look like"):
         MicroVMSize.parse("mv-1vcpu-2gb")
+
+
+# ---------------------------------------------------------------- files
+
+
+def test_upload_file_sends_the_raw_body_with_its_checksum() -> None:
+    import hashlib
+
+    body = b"hello"
+    answer = {"path": "/data/a", "size_bytes": 5, "sha256": hashlib.sha256(body).hexdigest(), "mode": "0644"}
+    rec = Recorder({("PUT", f"/v2/microvms/{VM_ID}/files"): httpx.Response(200, json=answer)})
+    info = make_client(rec).upload_file(VM_ID, "/data/a", body, mode="0600")
+    request = rec.requests[0]
+    assert request.content == body and request.headers["content-type"] == "application/octet-stream"
+    assert dict(request.url.params) == {"path": "/data/a", "sha256": hashlib.sha256(body).hexdigest(), "mode": "0600"}
+    assert info["size_bytes"] == 5
+
+
+def test_download_file_returns_the_body_and_checks_the_checksum() -> None:
+    import hashlib
+
+    ok = httpx.Response(200, content=b"abc", headers={"x-checksum-sha256": hashlib.sha256(b"abc").hexdigest()})
+    rec = Recorder({("GET", f"/v2/microvms/{VM_ID}/files"): ok})
+    assert make_client(rec).download_file(VM_ID, "/data/a") == b"abc"
+    assert dict(rec.requests[0].url.params) == {"path": "/data/a"}
+    bad = httpx.Response(200, content=b"abd", headers={"x-checksum-sha256": hashlib.sha256(b"abc").hexdigest()})
+    with pytest.raises(MicroVMClientError, match="checksum"):
+        make_client(Recorder({("GET", f"/v2/microvms/{VM_ID}/files"): bad})).download_file(VM_ID, "/data/a")
+
+
+@pytest.mark.parametrize("status", [400, 403, 404, 409, 413, 422])
+def test_file_api_errors_carry_their_status(status: int) -> None:
+    rec = Recorder({("GET", f"/v2/microvms/{VM_ID}/files"): httpx.Response(status, json={"id": "x", "message": "nope"})})
+    with pytest.raises(MicroVMFileError) as caught:
+        make_client(rec).download_file(VM_ID, "/data/a")
+    assert caught.value.status_code == status and "nope" in caught.value.message
+
+
+def test_file_requests_are_counted_by_direction() -> None:
+    assert _operation("PUT", f"/microvms/{VM_ID}/files") == "upload file"
+    assert _operation("GET", f"/microvms/{VM_ID}/files") == "download file"

@@ -27,12 +27,15 @@ tested; `create_delay` makes each create take that long outside the lock, and
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
+import os
 import subprocess
 import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from langchain_digitalocean_microvm.client import MANAGED_TAG
@@ -41,6 +44,7 @@ from langchain_digitalocean_microvm.exceptions import (
     MicroVMAlreadyExistsError,
     MicroVMAPIError,
     MicroVMClientError,
+    MicroVMFileError,
     MicroVMNotFoundError,
 )
 from langchain_digitalocean_microvm.models import (
@@ -98,6 +102,9 @@ class FakeMicroVMClient:
 
         self.created: list[dict[str, Any]] = []  # every create() payload, in order
         self.exec_calls: list[tuple[str, list[str]]] = []
+        self.file_transfer = False  # the team's `file_transfer` feature (GET /microvms/options)
+        self.file_cap = 64 * 1024 * 1024
+        self.file_calls: list[tuple[str, str, str]] = []  # (PUT|GET, microvm id, path)
         self.create_calls = 0
         self.get_calls = 0
         self.delete_calls = 0
@@ -319,8 +326,52 @@ class FakeMicroVMClient:
         return ExecResult(stdout=out.decode(errors="replace"), stderr=err.decode(errors="replace"),
                           exit_code=done.returncode, truncated=truncated)
 
+    def _file_gate(self, microvm_id: str, path: str) -> Path:
+        if not self.file_transfer:
+            raise MicroVMFileError(403, "file transfer is not available for your team")
+        state = self.get(microvm_id)
+        if state.status in _GONE:
+            raise MicroVMFileError(404, "MicroVM not found")
+        if state.status == MicroVMStatus.PAUSED:  # a transfer resumes it
+            self._settle(microvm_id, MicroVMStatus.RUNNING)
+        if not path.startswith("/") or path.endswith("/") or ".." in path.split("/"):
+            raise MicroVMFileError(400, "path must be absolute and clean")
+        return Path(path)
+
+    def upload_file(self, microvm_id: str, path: str, content: bytes, *, mode: str | None = None) -> dict[str, Any]:
+        self.file_calls.append(("PUT", microvm_id, path))
+        target = self._file_gate(microvm_id, path)
+        if len(content) > self.file_cap:
+            raise MicroVMFileError(413, f"file exceeds the {self.file_cap} byte limit")
+        if not target.parent.is_dir():
+            raise MicroVMFileError(404, "parent directory not found")
+        if target.is_symlink() or target.is_dir():
+            raise MicroVMFileError(409, "the path is not a regular file")
+        tmp = target.with_name(f".{target.name}.upload")
+        try:
+            tmp.write_bytes(content)
+            os.replace(tmp, target)
+        except PermissionError as exc:
+            raise MicroVMFileError(403, "the container user cannot write the file") from exc
+        return {"path": path, "size_bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+
+    def download_file(self, microvm_id: str, path: str) -> bytes:
+        self.file_calls.append(("GET", microvm_id, path))
+        source = self._file_gate(microvm_id, path)
+        if not source.exists():
+            raise MicroVMFileError(404, "file not found")
+        if not source.is_file():
+            raise MicroVMFileError(409, "the path is not a regular file")
+        if source.stat().st_size > self.file_cap:
+            raise MicroVMFileError(413, f"file exceeds the {self.file_cap} byte limit")
+        try:
+            return source.read_bytes()
+        except PermissionError as exc:
+            raise MicroVMFileError(403, "the container user cannot read the file") from exc
+
     def options(self) -> dict[str, Any]:
-        return {"account_limits": {"max_total_count": 2, "max_memory_bytes": 4 * 1024**3, "max_idle_timeout_seconds": 3600},
+        features = [{"name": "file_transfer", "enabled": self.file_transfer}]
+        return {"features": features, "account_limits": {"max_total_count": 2, "max_memory_bytes": 4 * 1024**3, "max_idle_timeout_seconds": 3600},
                 "default_region": "mkc1"}
 
     # ------------------------------------------------------------------ checkpoints

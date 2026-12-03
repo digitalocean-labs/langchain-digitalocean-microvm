@@ -36,6 +36,10 @@ class MicroVMAPIError(MicroVMClientError):
         self.message = message
 
 
+class MicroVMFileError(MicroVMAPIError):
+    """A non-2xx answer from the file API (`PUT|GET /v2/microvms/{id}/files`); `status_code` tells which."""
+
+
 class MicroVMForbiddenError(MicroVMAPIError):
     """HTTP 403: the token lacks a `microvm:*` scope, or (on create) the team reached its MicroVM limit.
 

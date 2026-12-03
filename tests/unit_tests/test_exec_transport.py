@@ -18,6 +18,7 @@ import pytest
 from fake_client import FakeMicroVMClient
 
 from langchain_digitalocean_microvm.backend import MicroVMSandbox
+from langchain_digitalocean_microvm.exceptions import MicroVMFileError
 from langchain_digitalocean_microvm.models import MicroVMSize
 from langchain_digitalocean_microvm.transport import exec as exec_module
 from langchain_digitalocean_microvm.transport.base import TransportCredentials
@@ -189,3 +190,85 @@ def test_base_sandbox_operations_work_over_exec(vm, tmp_path) -> None:
         assert matches and matches[0]["path"] == path
     response = sandbox.execute(f"wc -l < {path}")
     assert response.exit_code == 0 and response.output.strip() == "2"
+
+
+# ---------------------------------------------------------------- files through the file API
+
+
+@pytest.fixture
+def vm_files(vm) -> tuple[FakeMicroVMClient, str]:
+    client, vid = vm
+    client.file_transfer = True
+    return client, vid
+
+
+def test_files_use_the_file_api_when_the_team_has_it(vm_files, tmp_path) -> None:
+    client, vid = vm_files
+    t = connect(client, vid, tmp_path)
+    data = os.urandom(300_000)
+    t.put_file(str(tmp_path / "blob"), data)
+    assert t.get_file(str(tmp_path / "blob")) == data
+    assert [c[0] for c in client.file_calls] == ["PUT", "GET"] and client.exec_calls == []
+
+
+def test_files_use_exec_without_the_feature_or_when_switched_off(vm_files, tmp_path) -> None:
+    client, vid = vm_files
+    connect(client, vid, tmp_path, file_api=False).put_file(str(tmp_path / "a"), b"x")
+    client.file_transfer = False
+    connect(client, vid, tmp_path).put_file(str(tmp_path / "b"), b"y")
+    assert client.file_calls == [] and (tmp_path / "a").read_bytes() == b"x" and (tmp_path / "b").read_bytes() == b"y"
+
+
+def test_a_missing_parent_directory_costs_one_exec(vm_files, tmp_path) -> None:
+    client, vid = vm_files
+    t = connect(client, vid, tmp_path)
+    target = tmp_path / "sub" / "dir" / "blob"
+    t.put_file(str(target), b"data")
+    assert target.read_bytes() == b"data"
+    assert len(client.exec_calls) == 1 and client.exec_calls[0][1][:2] == ["mkdir", "-p"]
+
+
+def test_a_large_upload_goes_as_parts_that_one_exec_joins(vm_files, tmp_path) -> None:
+    client, vid = vm_files
+    t = connect(client, vid, tmp_path, file_part=4096)
+    data = os.urandom(20_000)
+    target = tmp_path / "joined"
+    t.put_file(str(target), data)
+    assert target.read_bytes() == data
+    assert [c[0] for c in client.file_calls] == ["PUT"] * 5 and len(client.exec_calls) == 1
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name != "jobs") == ["joined"]  # parts and temp file removed
+
+
+def test_a_file_over_the_api_cap_goes_through_exec(vm_files, tmp_path) -> None:
+    client, vid = vm_files
+    client.file_cap = 1000
+    t = connect(client, vid, tmp_path, write_chunk=4096, read_chunk=6000)
+    data = os.urandom(5000)
+    t.put_file(str(tmp_path / "big"), data)
+    assert t.get_file(str(tmp_path / "big")) == data
+
+
+def test_file_errors_map_the_same_way_through_the_file_api(vm_files, tmp_path) -> None:
+    client, vid = vm_files
+    t = connect(client, vid, tmp_path)
+    with pytest.raises(TransportFileNotFoundError):
+        t.get_file(str(tmp_path / "missing"))
+    with pytest.raises(TransportIsADirectoryError):  # the API answers 409; exec reports the directory
+        t.get_file(str(tmp_path))
+    with pytest.raises(TransportError, match="400"):
+        t.put_file("relative/path", b"x")
+
+
+def test_a_403_switches_the_transport_to_exec(vm_files, tmp_path, monkeypatch) -> None:
+    client, vid = vm_files
+    calls = []
+
+    def refuse(*args, **kwargs):
+        calls.append(args)
+        raise MicroVMFileError(403, "missing scope")
+
+    monkeypatch.setattr(client, "upload_file", refuse)
+    t = connect(client, vid, tmp_path)
+    t.put_file(str(tmp_path / "one"), b"1")
+    t.put_file(str(tmp_path / "two"), b"2")
+    assert len(calls) == 1 and (tmp_path / "one").read_bytes() == b"1" and (tmp_path / "two").read_bytes() == b"2"

@@ -52,7 +52,7 @@ src/langchain_digitalocean_microvm/
 ├── template_cache.py     TemplateCache: a server's template, built once, rebuilt when its checkpoint is gone
 ├── reconcile.py          settle_to_running: reuse running, resume paused, wait out transitions, recreate failed
 ├── backend.py            MicroVMSandbox(BaseSandbox): execute / upload / download through a transport
-├── transport/exec.py     ExecTransport: commands and files over /exec (shell wrapper, detach + poll, base64 chunks)
+├── transport/exec.py     ExecTransport: commands over /exec (shell wrapper, detach + poll), files over the file API or base64 chunks
 ├── transport/endpoint.py EndpointTransport: commands and files over the MicroVM's endpoint to sandbox_server.py
 ├── sandbox_server.py     the in-VM sandbox server (stdlib only): exec with jobs, chunked files, per-sandbox token
 ├── transport/local.py     LocalTransport: local directory per sandbox
