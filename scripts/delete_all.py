@@ -65,7 +65,6 @@ TAGS = (MANAGED_TAG, "microvm-probe")
 NAME_PREFIXES_BARE = ("microvm-sandbox", "microvm-agenthost", "microvm-golden", "microvm-template", "probe")
 NAME_PREFIXES = tuple(f"{p}-" for p in NAME_PREFIXES_BARE)
 TEMPLATE_PREFIX = "microvm-template-"
-TEMPLATE_BUILD_PREFIX = "microvm-template-build-"
 GONE = (MicroVMStatus.TERMINATING, MicroVMStatus.TERMINATED)
 CONFIRM_WORD = "delete"
 
@@ -94,10 +93,7 @@ def find(
         and (cp.microvm_id in ours or (everyone and _name_in_scope(cp, namespace, all_namespaces)))
     ]
     kept = [] if include_templates else [cp for cp in checkpoints if cp.name.startswith(TEMPLATE_PREFIX)]
-    # A template built with outbound credentials keeps the MicroVM it came from: without it, it cannot be restored.
-    origins = {cp.microvm_id for cp in kept}
-    selected = [s for s in microvms.values() if not (s.id in origins and s.name.startswith(TEMPLATE_BUILD_PREFIX))]
-    return selected, [cp for cp in checkpoints if cp not in kept], kept
+    return list(microvms.values()), [cp for cp in checkpoints if cp not in kept], kept
 
 
 def _name_in_scope(cp: Checkpoint, namespace: str | None, all_namespaces: bool) -> bool:

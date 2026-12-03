@@ -19,14 +19,10 @@ from langchain_digitalocean_microvm import (
     OutboundCredential,
 )
 from langchain_digitalocean_microvm.config import egress_from_env
-from langchain_digitalocean_microvm.exceptions import CheckpointUnavailableError
-from langchain_digitalocean_microvm.provider import TEMPLATE_BUILD_PREFIX
 from langchain_digitalocean_microvm.status import MicroVMStatus
-from langchain_digitalocean_microvm.template_cache import TemplateCache
 from langchain_digitalocean_microvm.transport.local import LocalTransport
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import delete_all  # noqa: E402
 
 IMAGE = "registry.example/sandbox:1"
 GONE = (MicroVMStatus.TERMINATING, MicroVMStatus.TERMINATED)
@@ -195,51 +191,19 @@ def test_the_policy_is_part_of_the_template_key() -> None:
     )
 
 
-def test_a_template_with_credentials_keeps_its_origin_paused_until_it_is_deleted() -> None:
+@pytest.mark.parametrize(
+    "policy",
+    [EgressPolicy.allow("pypi.org"), EgressPolicy.allow_all().with_credential("https://api.example.com", secret="k")],
+    ids=["no-credentials", "credentials"],
+)
+def test_a_template_deletes_its_build_microvm(policy: EgressPolicy) -> None:
     client = FakeMicroVMClient()
     lifecycle = _real(client)
-    policy = EgressPolicy.allow("pypi.org").with_credential("https://api.example.com", secret="k")
-
     template = lifecycle.build_template("analyst", egress=policy)
-
-    (origin,) = client.live()
-    assert origin.name.startswith(f"{TEMPLATE_BUILD_PREFIX}-") and origin.status is MicroVMStatus.PAUSED
-    lifecycle.delete_template(template)
-    assert client.live() == [] and client.list_checkpoints() == []
-
-
-def test_a_template_without_credentials_deletes_its_origin() -> None:
-    client = FakeMicroVMClient()
-    template = _real(client).build_template("analyst", egress=EgressPolicy.allow("pypi.org"))
     assert client.live() == []
-    _real(client).delete_template(template)  # nothing to delete but the checkpoint
+    lifecycle.get_or_create(sandbox_id="t1", template=template)
+    lifecycle.delete_template(template)  # nothing to delete but the checkpoint
     assert client.list_checkpoints() == []
-
-
-def test_rebuild_replaces_the_kept_origin() -> None:
-    client = FakeMicroVMClient()
-    lifecycle = _real(client)
-    policy = EgressPolicy.allow_all().with_credential("https://api.example.com", secret="k")
-    lifecycle.build_template("analyst", egress=policy)
-    first_origin = client.live()[0].id
-
-    rebuilt = lifecycle.build_template("analyst", egress=policy, rebuild=True)
-
-    assert rebuilt.built and client.get(first_origin).status in GONE
-    (origin,) = client.live()
-    assert [c.microvm_id for c in client.list_checkpoints()] == [origin.id]
-
-
-def test_delete_all_keeps_the_origin_of_a_kept_template() -> None:
-    client = FakeMicroVMClient()
-    lifecycle = _real(client)
-    lifecycle.build_template("analyst", egress=EgressPolicy.allow_all().with_credential("https://a.example.com", secret="k"))
-    lifecycle.get_or_create(sandbox_id="t1")
-
-    microvms, _, kept = delete_all.find(client, include_templates=False)
-    assert [s.name for s in microvms] == [lifecycle._name("t1")] and len(kept) == 1
-    microvms, checkpoints, _ = delete_all.find(client, include_templates=True)
-    assert len(microvms) == 2 and len(checkpoints) == 1
 
 
 def test_local_mode_warns_that_the_policy_is_not_applied(caplog: pytest.LogCaptureFixture) -> None:
@@ -248,50 +212,6 @@ def test_local_mode_warns_that_the_policy_is_not_applied(caplog: pytest.LogCaptu
         lifecycle.get_or_create(sandbox_id="a")
         lifecycle.get_or_create(sandbox_id="b")
     assert sum("does not apply an egress policy" in r.message for r in caplog.records) == 1
-
-
-# ---------------------------------------------------------------- a template whose origin was deleted
-
-
-def _credentials_template(client: FakeMicroVMClient):
-    lifecycle = _real(client)
-    policy = EgressPolicy.allow_all().with_credential("https://api.example.com", secret="k")
-    template = lifecycle.build_template("analyst", egress=policy)
-    (origin,) = client.live()
-    return lifecycle, policy, template, origin
-
-
-def test_a_template_whose_origin_was_deleted_is_not_reused() -> None:
-    client = FakeMicroVMClient()
-    lifecycle, policy, template, origin = _credentials_template(client)
-    client.delete(origin.id)  # by someone else: the service still lists the checkpoint as available
-
-    assert lifecycle.find_template("analyst", egress=policy) is None
-    with pytest.raises(CheckpointUnavailableError):
-        lifecycle.get_or_create(sandbox_id="t1", template=template)
-    rebuilt = lifecycle.build_template("analyst", egress=policy)
-
-    assert rebuilt.built and template.checkpoint_id not in {c.id for c in client.list_checkpoints()} - {rebuilt.checkpoint_id}
-    lifecycle.get_or_create(sandbox_id="t1", template=rebuilt)
-
-
-def test_template_cache_rebuilds_when_the_origin_is_gone() -> None:
-    client = FakeMicroVMClient()
-    lifecycle, policy, _, origin = _credentials_template(client)
-    cache = TemplateCache(lambda: lifecycle.build_template("analyst", egress=policy))
-    cache.get()
-    client.delete(origin.id)
-
-    backend = cache.create(lambda t: lifecycle.get_or_create(sandbox_id="t1", template=t))
-
-    assert client.get(backend.id).status is MicroVMStatus.RUNNING
-
-
-def test_the_client_names_an_unrestorable_checkpoint() -> None:
-    message = "the origin MicroVM's egress credentials are incomplete; this checkpoint cannot be restored"
-    rec = Recorder({("POST", "/v2/microvms"): httpx.Response(400, json={"id": "failed_precondition", "message": message})})
-    with pytest.raises(CheckpointUnavailableError, match="cannot be restored"):
-        make_client(rec).create(name="x", checkpoint_id="cp")
 
 
 def test_a_docr_image_gets_the_registry_token_host_under_deny() -> None:
