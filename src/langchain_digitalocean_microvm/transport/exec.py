@@ -274,7 +274,7 @@ class ExecTransport(SandboxTransport):
         """The transport error for a failed file API call, or `_FileApiUnavailable` to fall back to exec."""
         if exc.status_code == 404:
             return TransportFileNotFoundError(f"cannot {verb} {path}: no such file or directory")
-        if exc.status_code == 403:  # the token or the team cannot use the file API
+        if exc.status_code == 403:  # a missing scope, the feature, or access to this file in the container
             logger.info("The file API answered 403 (%s); using exec for files in this transport", exc.message)
             self._file_api = False
             return _FileApiUnavailable()
