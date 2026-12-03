@@ -207,7 +207,7 @@ class MicroVMLifecycle:
         when this call is the one that actually created the underlying
         MicroVM -- a reused, resumed, or raced-into-existence MicroVM is
         never re-seeded. `tags` are added to MANAGED_TAG and the id tag on
-        create (tags cannot change afterwards); cleanup tooling finds a class
+        create; cleanup tooling finds a class
         of sandboxes by them (e.g. subagents.SUBAGENT_SANDBOX_TAG).
         """
         if egress is not None and template is not None:

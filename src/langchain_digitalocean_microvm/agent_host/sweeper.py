@@ -7,7 +7,7 @@ from outside, which is what `scripts/gc_microvms.py` runs:
 - agent hosts (MicroVMs tagged `microvm-agenthost`) whose gateway-store row
   says they were destroyed or failed, or that have had no active run and no
   activity for `host_ttl` (the store's `last_active_at`; the MicroVMs API has
-  no last-activity field and tags cannot change after create);
+  no last-activity field);
 - agent hosts no store row describes (another store, a lost store file, a
   create that raced a crash), once they are older than `orphan_ttl`;
 - leftover golden-checkpoint builds (MicroVMs tagged `microvm-golden`; a

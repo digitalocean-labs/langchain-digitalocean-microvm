@@ -11,7 +11,7 @@ The `sandboxes` table belongs to subagent sandboxes (subagents: one MicroVMSandb
 subagent per thread) and thread sandboxes (threads: one per thread, `subagent` empty).
 Nothing in the gateway reads it; it records when each
 sandbox was last used so agent_host/sweeper.py can expire it, since the
-MicroVMs API has no last-activity field and tags are fixed at create.
+MicroVMs API has no last-activity field.
 
 Several processes may share one store file (a gateway, a supervisor using
 subagent sandboxes, scripts/gc_microvms.py). Deleting and reusing a MicroVM
