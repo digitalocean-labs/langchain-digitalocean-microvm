@@ -23,8 +23,8 @@ Facts the rest of the package relies on:
 - DELETE returns 204, after which GET still answers with `state:
   terminating` for a while.
 - POST .../exec runs argv directly (no shell) inside the workload container:
-  60 s limit, 4 MiB output, 1 MiB request body, 60 commands/min and 32
-  concurrent per team (HTTP 429). It auto-resumes a paused MicroVM.
+  40 s limit, 4 MiB output, 1 MiB request body, under the API's rate limits
+  (HTTP 429). It auto-resumes a paused MicroVM.
 - Names are 1-63 chars of [a-z0-9-], unique per team and region; `?name=` is an exact
   match, which is how this package looks MicroVMs up (see microvm_name()).
 """
@@ -96,7 +96,7 @@ _ID_TAG_PREFIX = "microvm-sandbox-id:"
 # Every HTTP request any MicroVMClient in this process sends, by operation
 # ("exec", "create", "get", "pause", ...; retries also count as
 # "retry:<status>"). Process-wide because each ExecTransport owns its own
-# client; exec requests are what the team's 60/min budget counts.
+# client; exec requests are what the team's exec rate limit counts.
 _CALLS: Counter[str] = Counter()
 _CALLS_LOCK = threading.Lock()
 
@@ -473,7 +473,7 @@ class MicroVMClient:
     def exec(self, microvm_id: str, argv: list[str], *, cwd: str | None = None) -> ExecResult:
         """POST .../exec. HTTP 200 means the command ran; check `exit_code`.
 
-        Runs `argv` directly, not through a shell. 60 s limit server-side;
+        Runs `argv` directly, not through a shell. 40 s limit per command;
         callers needing longer work detach it (see transport/exec.py).
         """
         if not argv:

@@ -2,15 +2,15 @@
 
 MicroVMs have no SSH and no inbound ports besides one HTTPS endpoint; the
 only way to run something inside one is POST /v2/microvms/{id}/exec, which
-runs argv (no shell) in the workload container with hard limits: 60 s per
-command, 4 MiB of output, 1 MiB of request body, and 60 commands/min / 32
-concurrent per team. This transport hides those limits behind
-SandboxTransport:
+runs argv (no shell) in the workload container within the limits on the
+MicroVMs limits page: 40 s per command, 4 MiB of output and 1 MiB of request
+body, under the DigitalOcean API's rate limits. This transport hides those
+limits behind SandboxTransport:
 
 - run(): every command goes through a small POSIX-sh wrapper that starts it
   in the background with stdout/stderr/exit code captured to files under
   /tmp/.microvm-exec/<job>/ (`job_root`), and waits up to `inline_wait`
-  seconds (default 50, safely under the 60 s limit). A command that finishes
+  seconds (default 35, under the 40 s command limit). A command that finishes
   in time costs exactly ONE exec call and returns normally. One that does
   not keeps running detached; the transport then polls the job directory
   every `poll_interval` seconds until it finishes or `timeout` elapses, at
@@ -150,7 +150,7 @@ class ExecTransport(SandboxTransport):
         client: MicroVMClient | None = None,
         *,
         base_url: str = DEFAULT_BASE_URL,
-        inline_wait: float = 50.0,
+        inline_wait: float = 35.0,
         poll_interval: float = 3.0,
         write_chunk: int = 640 * 1024,
         read_chunk: int = 2 * 1024 * 1024,

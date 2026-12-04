@@ -26,7 +26,7 @@ generated shell/python3 scripts.
 **`transport/`** -- `exec.py` (`ExecTransport`, `DO_MICROVM_TRANSPORT=exec`) runs commands through the
 exec API, within its limits per command and per team
 ([Limits](https://docs.digitalocean.com/products/microvms/details/limits/#command-and-console-limits)). Each command runs under a small shell wrapper
-that waits up to 50 s: short commands cost one API call; longer ones keep
+that waits up to 35 s (`inline_wait`): short commands cost one API call; longer ones keep
 running detached and are polled, and a timed-out command's whole process
 group is killed (exit 124). Files move through the file API (`PUT|GET /v2/microvms/{id}/files`: one
 regular file of up to 64 MiB per call, SHA-256 checked, needs the `microvm:update` scope) when
