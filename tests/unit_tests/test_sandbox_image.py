@@ -85,6 +85,14 @@ def test_agent_commands_run_as_uid_1000_unless_turned_off() -> None:
     assert image.content_tag(digest) != image.content_tag(digest, image.image_env(None))  # a different image
 
 
+def test_mutate_sets_exactly_the_image_environment(monkeypatch) -> None:
+    monkeypatch.setenv("SOME_LOCAL_VARIABLE", "must-not-leak")
+    args = image.mutate_args("base@sha256:x", "repo:tag", image.ENV)
+    envs = [args[i + 1] for i, a in enumerate(args) if a == "--env"]
+    assert envs == [f"{k}={v}" for k, v in image.ENV.items()]
+    assert args[args.index("--user") + 1] == "0:0"
+
+
 def test_tag_is_a_content_hash() -> None:
     a = image.content_tag("sha256:" + "a" * 64)
     assert a == image.content_tag("sha256:" + "a" * 64)

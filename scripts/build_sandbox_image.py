@@ -92,6 +92,15 @@ def content_tag(base_digest: str, env: dict[str, str] | None = None) -> str:
     return digest.hexdigest()[:12]
 
 
+def mutate_args(base_ref: str, reference: str, image_environment: dict[str, str]) -> list[str]:
+    """The `crane mutate` command that sets the image's configuration: entrypoint, user, environment."""
+    args = ["crane", "mutate", base_ref, "-t", reference, "--user", "0:0", "--workdir", "/",
+            "--entrypoint", _csv_field(ENTRYPOINT), "--cmd", "", "--exposed-ports", str(PORT)]
+    for key, value in image_environment.items():
+        args += ["--env", f"{key}={value}"]
+    return args
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repository", default=os.environ.get("DO_MICROVM_SANDBOX_REPOSITORY"),
@@ -110,13 +119,13 @@ def main() -> int:
         agent_uid = int(args.agent_uid)
     else:
         parser.error("--agent-uid must be a positive number or 'none'")
-    env = image_env(agent_uid)
+    image_environment = image_env(agent_uid)
     if shutil.which("crane") is None:
         raise SystemExit("crane is not on PATH")
 
     base_digest = run(["crane", "digest", "--platform", PLATFORM, BASE_IMAGE]).strip()
     base_ref = f"{BASE_IMAGE.rsplit(':', 1)[0]}@{base_digest}"  # the amd64 image itself, not the index
-    reference = f"{args.repository}:{args.tag or content_tag(base_digest, env)}"
+    reference = f"{args.repository}:{args.tag or content_tag(base_digest, image_environment)}"
     print(f"base {base_ref}\ntarget {reference}", flush=True)
     if args.no_push:
         return 0
@@ -133,15 +142,12 @@ def main() -> int:
         (config_dir / "config.json").write_text(json.dumps({"auths": {registry: {"auth": auth}}}))
         (config_dir / "config.json").chmod(0o600)
         env = {**os.environ, "DOCKER_CONFIG": str(config_dir)}
-        mutate = ["crane", "mutate", base_ref, "-t", reference, "--user", "0:0", "--workdir", "/",
-                  "--entrypoint", _csv_field(ENTRYPOINT), "--cmd", "", "--exposed-ports", str(PORT)]
-        for key, value in env.items():
-            mutate += ["--env", f"{key}={value}"]
-        pushed = run(mutate, env=env).strip().splitlines()[-1]
+        pushed = run(mutate_args(base_ref, reference, image_environment), env=env).strip().splitlines()[-1]
         config = json.loads(run(["crane", "config", reference], env=env))["config"]
+        base_env = json.loads(run(["crane", "config", base_ref], env=env))["config"].get("Env") or []
     pushed_env = dict(item.split("=", 1) for item in config.get("Env") or [])
-    if (config.get("Entrypoint") != ENTRYPOINT or config.get("User") != "0:0"
-            or pushed_env.get("SANDBOX_AGENT_UID") != env.get("SANDBOX_AGENT_UID")):
+    expected = {**dict(item.split("=", 1) for item in base_env), **image_environment}
+    if config.get("Entrypoint") != ENTRYPOINT or config.get("User") != "0:0" or pushed_env != expected:
         raise SystemExit(f"pushed image has an unexpected configuration: {config}")
     print(f"\npushed {reference}\n  digest ref: {pushed}\n\nSet DO_MICROVM_IMAGE={reference}")
     return 0
