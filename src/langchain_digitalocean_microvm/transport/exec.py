@@ -16,7 +16,8 @@ limits behind SandboxTransport:
   every `poll_interval` seconds until it finishes or `timeout` elapses, at
   which point the job is killed and exit code 124 is returned.
 - put_file()/get_file(): through the file API (`PUT|GET /v2/microvms/{id}/files`)
-  when the team has the `file_transfer` feature, else base64 through exec, in
+  when the team has the `file_transfer` feature (except empty files, which it
+  refuses), else base64 through exec, in
   chunks sized to stay under the request and output limits (a file up to
   `read_chunk` bytes is read in one call). The file API moves one file of at most
   64 MiB per call; uploads above `file_part` bytes go as several part files that
@@ -348,7 +349,7 @@ class ExecTransport(SandboxTransport):
         if agent is None:
             self._put_file_as_image_user(path, content)
             return
-        if self._use_file_api():
+        if content and self._use_file_api():  # the file API refuses an empty body (411)
             try:
                 self._put_file_api_as_agent(path, content, agent)
                 return
@@ -366,7 +367,7 @@ class ExecTransport(SandboxTransport):
         return self._get_file_exec(path, agent.prefix() if agent is not None else [])
 
     def _put_file_as_image_user(self, path: str, content: bytes) -> None:
-        if self._use_file_api():
+        if content and self._use_file_api():  # the file API refuses an empty body (411)
             try:
                 self._put_file_api(path, content)
                 return

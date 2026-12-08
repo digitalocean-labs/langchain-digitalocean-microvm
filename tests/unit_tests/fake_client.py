@@ -345,6 +345,8 @@ class FakeMicroVMClient:
         target = self._file_gate(microvm_id, path)
         if len(content) > self.file_cap:
             raise MicroVMFileError(413, f"file exceeds the {self.file_cap} byte limit")
+        if not content:  # as measured: an empty body is answered 411
+            raise MicroVMFileError(411, "Content-Length is required")
         if not target.parent.is_dir():
             raise MicroVMFileError(404, "parent directory not found")
         if target.is_symlink() or target.is_dir():
