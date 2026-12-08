@@ -65,9 +65,9 @@ uv run examples/05_data_analyst/analyst.py --template       # a new sandbox clon
 uv run examples/05_data_analyst/analyst.py --delete
 ```
 
-The image must let the agent `pip install` (outbound network, a writable
-site-packages): [`scripts/build_sandbox_image.py`](../../scripts/build_sandbox_image.py)'s
-image does.
+The image must let the agent `pip install` (outbound network, and a writable
+site-packages or a home for a user install): [`scripts/build_sandbox_image.py`](../../scripts/build_sandbox_image.py)'s
+image does (a user install into `/home/sandbox/.local`).
 
 ## LangSmith traces
 

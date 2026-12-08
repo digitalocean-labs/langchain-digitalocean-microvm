@@ -34,7 +34,7 @@ MODES (.env)
 - DO_MICROVM_TRANSPORT=local: sandboxes are local directories; no DigitalOcean account. The
   agent's commands run on this machine, so the prompt forbids installing packages.
 - otherwise real MicroVMs: DO_MICROVM_API_TOKEN, DO_MICROVM_ACCESS_TOKEN and a sandbox image that
-  lets the agent `pip install` (scripts/build_sandbox_image.py), see ../../README.md.
+  lets the agent `pip install` (scripts/build_sandbox_image.py: a user install), see ../../README.md.
 
 RUN (from the repository root)
     uv run examples/07_sales_assistant/mail_server/mock_mail_server.py &   # the mock mail MCP server

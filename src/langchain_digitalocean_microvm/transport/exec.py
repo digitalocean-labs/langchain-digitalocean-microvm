@@ -380,7 +380,7 @@ class ExecTransport(SandboxTransport):
 
     def _put_file_api_as_agent(self, path: str, content: bytes, agent: AgentUser) -> None:
         # The parts go to a root-owned directory, owned by the agent user; the agent user then writes
-        # the destination from them, so its permissions decide (the file API itself is not limited to them).
+        # the destination from them, so its permissions decide.
         s = self._staging()
         made = self._exec(["sh", "-c", 'mkdir -p "$1" && chmod 711 "$(dirname "$1")" "$1"', "_", s])
         if made.exit_code != 0:

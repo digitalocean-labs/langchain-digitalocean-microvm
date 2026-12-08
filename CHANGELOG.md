@@ -4,6 +4,11 @@
 
 **Added**
 
+- Agent commands in sandboxes run as an unprivileged user. When the sandbox server runs as root and the image's environment sets `SANDBOX_AGENT_UID`, commands and file operations run as that user, the server's token and processes are out of its reach, and `/` is mode 1777 so agents keep writing the absolute paths they choose. `ExecTransport` does the same with `setpriv`. `scripts/build_sandbox_image.py` sets `SANDBOX_AGENT_UID=1000` (`--agent-uid N`, `--agent-uid none`); rebuild the image to get it. Images without the variable run as their own user.
+- `MicroVMSandbox.execute_as_image_user()` and `SandboxTransport.run_as_image_user()`: run a command as the image's own user. `build_template` runs its `setup` commands this way, so a template can install system packages.
+- `MicroVMClient.upload_file(..., uid=, gid=)`: the uploaded file's owner.
+- The sandbox server's `/v1/exec` accepts `"as": "image"`, and `/v1/info` reports `agent_uid` (protocol 2, unchanged).
+
 - `MicroVMClient.upload_file` and `download_file` (`PUT|GET /v2/microvms/{id}/files`) and `MicroVMFileError`. `ExecTransport` uses them for files when the team's options list `file_transfer` as enabled, and falls back to base64 over exec otherwise (`ExecTransport(file_api=False)` forces it). Uploads above 8 MiB go as part files joined by one exec call.
 - `MicroVMConfig.agent_tracing` (`DO_MICROVM_AGENT_TRACING`): copies the supervisor's `LANGSMITH_*` variables into each agent host. The gateway sets `conversation_id`, `parent_thread_id`, `task_thread_id` and `subagent` in the `config.metadata` of each run it forwards for a deepagents supervisor, so the supervisor's and its subagents' traces form one LangSmith thread.
 - Example 12: on MicroVMs, each specialist's host gets the model key as an outbound credential for the inference endpoint (its environment holds a placeholder).
@@ -16,6 +21,8 @@
 
 **Changed**
 
+- With the image `scripts/build_sandbox_image.py` builds, agent commands cannot install system packages; `pip install` installs into the agent user's `~/.local`. Put system packages in the image or in a template's `setup`. Templates built from an earlier image are not reused (their name includes the image reference).
+- `ExecTransport` writes an empty file through exec (the file API answers an empty upload with 411).
 - `ExecTransport`'s default `inline_wait` is 35 s, under the 40 s command limit on the MicroVMs limits page. A command that runs longer is polled as a detached job.
 - `build_template` creates a second checkpoint when the first ends `CHECKPOINT_FAILED`, and its error names the service's `failure_reason`.
 - Every example README's Quick run and the README's "Try it without a DigitalOcean account" start with `git clone` and `uv sync --all-extras`.

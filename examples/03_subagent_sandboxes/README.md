@@ -116,12 +116,13 @@ DO_MICROVM_ACCESS_TOKEN=...                          # microvm:access only (the 
 DO_MICROVM_IMAGE=registry.digitalocean.com/<registry>/microvm-sandbox:<tag>
 ```
 
-The image must keep running, ship `sh`, coreutils and `python3`, and let its
-user write to `/` (the subagents write `/outputs/...` and whatever absolute
-paths the model picks; deepagents offloads large results to
-`/large_tool_results/`). The agent-host image runs as uid 1000, so it does not
-qualify. Build one that does (root, `python:3.12-slim`, port 8080, no Docker
-needed) and push it to your registry:
+The image must keep running, ship `sh`, coreutils and `python3`, and let the
+user agent commands run as write to `/` (the subagents write `/outputs/...` and
+whatever absolute paths the model picks; deepagents offloads large results to
+`/large_tool_results/`). The agent-host image runs an Agent Server, so it is not
+a sandbox image. Build one (`python:3.12-slim`, the sandbox server on port 8080
+as root, agent commands as uid 1000, no Docker needed) and push it to your
+registry:
 
 ```bash
 uv run scripts/build_sandbox_image.py --repository registry.digitalocean.com/<registry>/microvm-sandbox
