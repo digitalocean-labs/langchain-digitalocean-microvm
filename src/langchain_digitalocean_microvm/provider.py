@@ -501,9 +501,9 @@ class MicroVMLifecycle:
         if template is None and not self.config.image:
             raise SandboxError(
                 "A sandbox image is required: set DO_MICROVM_IMAGE to a linux/amd64 container image "
-                "that keeps running and ships sh, coreutils and python3; for deepagents its user must be able "
-                "to write to / (scripts/build_sandbox_image.py builds one). Not DO_MICROVM_AGENT_IMAGE: that "
-                "image runs an Agent Server as uid 1000"
+                "that keeps running and ships sh, coreutils and python3; for deepagents the user agent commands "
+                "run as must be able to write to / (scripts/build_sandbox_image.py builds one). Not "
+                "DO_MICROVM_AGENT_IMAGE: that image runs an Agent Server as uid 1000"
             )
         name = self._name(sandbox_id)
         try:

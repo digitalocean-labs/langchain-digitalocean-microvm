@@ -1,13 +1,10 @@
 """Build the sandbox image for MicroVMSandbox and push it to a registry, without Docker.
 
 A sandbox MicroVM needs an image that keeps running, serves HTTP on one port
-(MicroVMs require one), ships sh + coreutils + python3 (BaseSandbox's file
-operations are python3 scripts) and, for deepagents subagents, runs as a user
-that can write anywhere: the model writes absolute paths it picks itself, and
-deepagents offloads to /large_tool_results/ and /conversation_history/
-(see docs/design.md). python:3.12-slim already has all of that and runs as
-root, so the image is that base's linux/amd64 manifest, pinned by digest,
-with only its configuration changed (no extra layer):
+(MicroVMs require one) and ships sh + coreutils + python3 (BaseSandbox's file
+operations are python3 scripts). python:3.12-slim already has all of that
+(and setpriv), so the image is that base's linux/amd64 manifest, pinned by
+digest, with only its configuration changed (no extra layer):
 
 - entrypoint: the package's sandbox server (src/langchain_digitalocean_microvm/
   sandbox_server.py, standard library only) on $PORT (default 8080), the data
@@ -16,7 +13,14 @@ with only its configuration changed (no extra layer):
   which EndpointTransport writes to /var/lib/microvm-sandbox/token over exec
   on first connect; it logs nothing. The exec transport works with this image
   too (it never talks to the server);
-- working directory /, HOME=/root, user root.
+- working directory /, HOME=/root, user root: the server runs as root;
+- SANDBOX_AGENT_UID=1000 (`--agent-uid`): agent commands and file operations
+  run as uid 1000 (`sandbox`, home /home/sandbox), and the server makes `/`
+  writable for it (mode 1777), because the model writes absolute paths it
+  picks itself and deepagents offloads to /large_tool_results/ and
+  /conversation_history/ (see docs/design.md). Template setup commands run
+  as root. `--agent-uid none` leaves the variable out: then everything runs
+  as root.
 
 The tag is a hash of the base digest and that configuration, so rebuilding
 reproduces the same tag. Credentials: DO_REGISTRY_TOKEN (.env or the
@@ -54,7 +58,17 @@ BASE_IMAGE = "docker.io/library/python:3.12-slim"
 PLATFORM = "linux/amd64"
 PORT = 8080
 ENTRYPOINT = ["python3", "-c", server_source()]
-ENV = {"PORT": str(PORT), "HOME": "/root", "PYTHONUNBUFFERED": "1"}
+AGENT_UID = 1000
+
+
+def image_env(agent_uid: int | None = AGENT_UID) -> dict[str, str]:
+    env = {"PORT": str(PORT), "HOME": "/root", "PYTHONUNBUFFERED": "1"}
+    if agent_uid is not None:
+        env["SANDBOX_AGENT_UID"] = str(agent_uid)
+    return env
+
+
+ENV = image_env()
 
 
 def run(args: list[str], *, env: dict[str, str] | None = None) -> str:
@@ -72,8 +86,9 @@ def _csv_field(items: list[str]) -> str:
     return out.getvalue()
 
 
-def content_tag(base_digest: str) -> str:
-    digest = hashlib.sha256(json.dumps([base_digest, ENTRYPOINT, ENV, PORT], sort_keys=True).encode())
+def content_tag(base_digest: str, env: dict[str, str] | None = None) -> str:
+    digest = hashlib.sha256(json.dumps([base_digest, ENTRYPOINT, ENV if env is None else env, PORT],
+                                       sort_keys=True).encode())
     return digest.hexdigest()[:12]
 
 
@@ -83,16 +98,25 @@ def main() -> int:
                         help="e.g. registry.digitalocean.com/<registry>/microvm-sandbox")
     parser.add_argument("--tag", help="default: content hash of the base digest and configuration")
     parser.add_argument("--no-push", action="store_true", help="resolve the base and print the reference only")
+    parser.add_argument("--agent-uid", default=str(AGENT_UID),
+                        help=f"uid agent commands run as (default {AGENT_UID}); 'none': everything runs as root")
     add_env_file_argument(parser)
     args = parser.parse_args()
     if not args.repository:
         parser.error("--repository (or DO_MICROVM_SANDBOX_REPOSITORY) is required")
+    if args.agent_uid.lower() == "none":
+        agent_uid = None
+    elif args.agent_uid.isdigit() and int(args.agent_uid) > 0:
+        agent_uid = int(args.agent_uid)
+    else:
+        parser.error("--agent-uid must be a positive number or 'none'")
+    env = image_env(agent_uid)
     if shutil.which("crane") is None:
         raise SystemExit("crane is not on PATH")
 
     base_digest = run(["crane", "digest", "--platform", PLATFORM, BASE_IMAGE]).strip()
     base_ref = f"{BASE_IMAGE.rsplit(':', 1)[0]}@{base_digest}"  # the amd64 image itself, not the index
-    reference = f"{args.repository}:{args.tag or content_tag(base_digest)}"
+    reference = f"{args.repository}:{args.tag or content_tag(base_digest, env)}"
     print(f"base {base_ref}\ntarget {reference}", flush=True)
     if args.no_push:
         return 0
@@ -111,11 +135,13 @@ def main() -> int:
         env = {**os.environ, "DOCKER_CONFIG": str(config_dir)}
         mutate = ["crane", "mutate", base_ref, "-t", reference, "--user", "0:0", "--workdir", "/",
                   "--entrypoint", _csv_field(ENTRYPOINT), "--cmd", "", "--exposed-ports", str(PORT)]
-        for key, value in ENV.items():
+        for key, value in env.items():
             mutate += ["--env", f"{key}={value}"]
         pushed = run(mutate, env=env).strip().splitlines()[-1]
         config = json.loads(run(["crane", "config", reference], env=env))["config"]
-    if config.get("Entrypoint") != ENTRYPOINT or config.get("User") != "0:0":
+    pushed_env = dict(item.split("=", 1) for item in config.get("Env") or [])
+    if (config.get("Entrypoint") != ENTRYPOINT or config.get("User") != "0:0"
+            or pushed_env.get("SANDBOX_AGENT_UID") != env.get("SANDBOX_AGENT_UID")):
         raise SystemExit(f"pushed image has an unexpected configuration: {config}")
     print(f"\npushed {reference}\n  digest ref: {pushed}\n\nSet DO_MICROVM_IMAGE={reference}")
     return 0

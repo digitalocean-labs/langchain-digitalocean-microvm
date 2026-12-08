@@ -70,10 +70,19 @@ def test_entrypoint_is_the_packaged_sandbox_server() -> None:
     assert image.ENTRYPOINT == ["python3", "-c", server_source()]
 
 
-def test_entrypoint_is_python3_dash_c_and_the_image_runs_as_root() -> None:
+def test_entrypoint_is_python3_dash_c_and_the_server_runs_as_root() -> None:
     assert image.ENTRYPOINT[:2] == ["python3", "-c"]
     assert image.ENV["PORT"] == str(image.PORT) == "8080"  # MicroVMConfig.http_port's default
     assert image.ENV["HOME"] == "/root"
+
+
+def test_agent_commands_run_as_uid_1000_unless_turned_off() -> None:
+    from langchain_digitalocean_microvm.sandbox_server import AGENT_UID_ENV
+
+    assert image.ENV[AGENT_UID_ENV] == "1000"
+    assert AGENT_UID_ENV not in image.image_env(None)
+    digest = "sha256:" + "a" * 64
+    assert image.content_tag(digest) != image.content_tag(digest, image.image_env(None))  # a different image
 
 
 def test_tag_is_a_content_hash() -> None:
