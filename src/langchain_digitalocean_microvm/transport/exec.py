@@ -32,6 +32,18 @@ The command text is handed to that shell as an argument (`bash -c "$cmd"`),
 not stored in the job directory, so a recursive grep inside the VM never
 finds the command's own pattern on disk. Only a command too long for one
 argument (> `_INLINE_COMMAND_BYTES`) is written to `<job>/cmd` first.
+
+Agent user: exec runs as the image's user. When that is root and the image
+sets $SANDBOX_AGENT_UID (as the sandbox server reads it, see
+sandbox_server.py), `connect()` reads it with one exec call and `run()`
+starts each command as that user with `setpriv`, with the agent user's
+environment; job directories are then under /var/lib/microvm-exec, owned by
+root. Files are read and written as the agent user too: through exec under
+`setpriv`, or with the file API through a staging file in a root-owned
+directory (an upload owned by the agent user that it then copies into
+place; for a download, a copy the agent user makes, which root moves out of
+the agent's reach and checks before downloading it). `run_as_image_user()`
+runs a command as the image's user.
 """
 
 from __future__ import annotations
@@ -44,6 +56,7 @@ import secrets
 import shlex
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from langchain_digitalocean_microvm.client import DEFAULT_BASE_URL, MicroVMClient
 from langchain_digitalocean_microvm.exceptions import (
@@ -67,6 +80,7 @@ from langchain_digitalocean_microvm.transport.errors import (
 logger = logging.getLogger(__name__)
 
 JOB_ROOT = "/tmp/.microvm-exec"
+AGENT_JOB_ROOT = "/var/lib/microvm-exec"  # job and staging directories when commands run as an agent user
 DETACHED = "__MICROVM_EXEC_DETACHED__"
 PENDING = "__MICROVM_EXEC_PENDING__"
 TIMEOUT_EXIT_CODE = 124
@@ -81,6 +95,53 @@ _TRUNCATED_NOTE = "[output truncated by the MicroVM exec API at 4 MiB]"
 
 _PICK_SHELL = 'if command -v bash >/dev/null 2>&1; then __sh=bash; else __sh=sh; fi'
 
+# Prints: the user exec runs as; $SANDBOX_AGENT_UID:$SANDBOX_AGENT_GID; the names of the SANDBOX_*
+# variables; setpriv's path (or nothing); the agent user's passwd name and home (or nothing).
+_DETECT_AGENT = (
+    'id -u; printf "%s:%s\\n" "${SANDBOX_AGENT_UID-}" "${SANDBOX_AGENT_GID-}"; '
+    "env | sed -n 's/^\\(SANDBOX_[A-Za-z0-9_]*\\)=.*/\\1/p' | tr '\\n' ' '; echo; "
+    "command -v setpriv || echo; "
+    '[ -n "${SANDBOX_AGENT_UID-}" ] && getent passwd "$SANDBOX_AGENT_UID" 2>/dev/null | cut -d: -f1,6; true'
+)
+
+
+@dataclass(frozen=True)
+class AgentUser:
+    """The user `run()` starts commands as, read from the MicroVM (see the module docstring)."""
+
+    uid: int
+    gid: int
+    name: str = "sandbox"
+    home: str = "/home/sandbox"
+    unset: tuple[str, ...] = ()  # variables removed from a command's environment
+    switch: tuple[str, ...] = ()  # the command that changes user; () means setpriv to uid/gid
+
+    def prefix(self) -> list[str]:
+        """argv prefix that runs the rest as this user."""
+        return list(self.switch) or ["setpriv", f"--reuid={self.uid}", f"--regid={self.gid}", "--clear-groups", "--"]
+
+    def env_prefix(self) -> list[str]:
+        """`prefix()` plus the agent user's environment (as the sandbox server sets it)."""
+        unset = [arg for name in self.unset for arg in ("-u", name)]
+        return [*self.prefix(), "env", *unset, f"HOME={self.home}", f"USER={self.name}", f"LOGNAME={self.name}"]
+
+
+def _parse_agent(stdout: str) -> AgentUser | None:
+    lines = stdout.split("\n")
+    lines += [""] * (5 - len(lines))
+    uid_now, ids, names, setpriv, account = (line.strip() for line in lines[:5])
+    raw_uid, _, raw_gid = ids.partition(":")
+    if uid_now != "0" or not raw_uid:
+        return None
+    uid = int(raw_uid)
+    gid = int(raw_gid or uid)
+    if not setpriv:
+        raise TransportError("the image sets SANDBOX_AGENT_UID but has no setpriv (util-linux) to run commands "
+                             "as that user")
+    name, _, home = account.partition(":")
+    unset = (*names.split(), "PORT")
+    return AgentUser(uid, gid, name or "sandbox", home or "/home/sandbox", unset)
+
 
 class _FileApiUnavailable(Exception):
     """The file API cannot serve this call; the caller falls back to exec."""
@@ -90,26 +151,34 @@ def _split_args(encoded: str) -> list[str]:
     return [encoded[i : i + _ARG_CHARS] for i in range(0, len(encoded), _ARG_CHARS)] or [""]
 
 
-def _wrapper(d: str, job: str, mode: str, wait: int) -> str:
+def _wrapper(d: str, job: str, mode: str, wait: int, agent: AgentUser | None = None) -> str:
     """Shell script (run via `sh -c`) that starts a job and waits up to `wait` seconds for it.
 
     `d` is the job directory. `mode`:
       "arg"      -- base64 command in the positional args; run as `sh -c "$cmd"`
       "file"     -- base64 command in the positional args; written to $d/cmd first
       "uploaded" -- $d/cmd already exists (uploaded with put_file)
+    With `agent`, the command runs as that user; the job directory stays root's (mode 0711, its
+    output files 0600) and only $d/cmd is given to the agent user.
     """
+    as_agent = shlex.join(agent.env_prefix()) + " " if agent is not None else ""
     if mode == "arg":
         prepare = "__cmd=$(printf '%s' \"$@\" | base64 -d) || exit 125"
-        launch = '$__sh -c "$__cmd"'
+        launch = f'{as_agent}$__sh -c "$__cmd"'
     elif mode == "file":
         prepare = "printf '%s' \"$@\" | base64 -d > \"$d/cmd\" || exit 125"
-        launch = '$__sh "$d/cmd"'
+        launch = f'{as_agent}$__sh "$d/cmd"'
     else:
         prepare = ""
-        launch = '$__sh "$d/cmd"'
+        launch = f'{as_agent}$__sh "$d/cmd"'
+    if agent is not None:
+        setup = ('mkdir -p "$d" && chmod 711 "$(dirname "$d")" "$d" || exit 125\numask 077\n'
+                 + (f'{prepare}\n' if prepare else "")
+                 + (f'chown {agent.uid}:{agent.gid} "$d/cmd" || exit 125' if mode != "arg" else ""))
+    else:
+        setup = f'mkdir -p "$d" || exit 125\n{prepare}'
     return f"""d={d}
-mkdir -p "$d" || exit 125
-{prepare}
+{setup}
 {_PICK_SHELL}
 set -m 2>/dev/null  # job control: the job gets its own process group, so a timeout can kill all of it
 ( {launch} > "$d/out" 2> "$d/err" < /dev/null; echo $? > "$d/rc.tmp"; mv "$d/rc.tmp" "$d/rc" ) > /dev/null 2>&1 < /dev/null &
@@ -157,11 +226,16 @@ class ExecTransport(SandboxTransport):
         file_api: bool | None = None,
         file_part: int = FILE_PART,
         job_root: str = JOB_ROOT,
+        agent_job_root: str = AGENT_JOB_ROOT,
+        agent_user: AgentUser | None | bool = True,
         job_id: Callable[[], str] = lambda: secrets.token_hex(8),
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        """`client` and the timing/job-id hooks are test seams; production code passes nothing."""
+        """`client` and the timing/job-id hooks are test seams; production code passes nothing.
+
+        `agent_user`: True reads it from the MicroVM on connect, False or None runs every command as
+        the image's user, an AgentUser uses that one (tests)."""
         self._client = client
         self._owns_client = client is None
         self._base_url = base_url
@@ -172,6 +246,9 @@ class ExecTransport(SandboxTransport):
         self._file_api = file_api  # None: on when GET /microvms/options lists `file_transfer` as enabled
         self._file_part = file_part
         self._job_root = job_root.rstrip("/")
+        self._agent_job_root = agent_job_root.rstrip("/")
+        self._detect_agent = agent_user is True
+        self._agent: AgentUser | None = agent_user if isinstance(agent_user, AgentUser) else None
         self._job_id = job_id
         self._sleep = sleep
         self._monotonic = monotonic
@@ -198,6 +275,13 @@ class ExecTransport(SandboxTransport):
         except MicroVMClientError as exc:
             raise TransportError(f"Could not reach the MicroVMs API for {host}: {exc}") from exc
         self._microvm_id = host
+        if self._detect_agent:
+            self._agent = _parse_agent(self._exec(["sh", "-c", _DETECT_AGENT]).stdout)
+
+    @property
+    def agent_user(self) -> AgentUser | None:
+        """The user commands run as when it is not the image's own (see the module docstring)."""
+        return self._agent
 
     def close(self) -> None:
         self._microvm_id = None
@@ -212,19 +296,25 @@ class ExecTransport(SandboxTransport):
     # ------------------------------------------------------------------ commands
 
     def run(self, command: str, *, timeout: float | None = None) -> TransportExecResult:
+        return self._run(command, timeout, self._agent)
+
+    def run_as_image_user(self, command: str, *, timeout: float | None = None) -> TransportExecResult:
+        return self._run(command, timeout, None)
+
+    def _run(self, command: str, timeout: float | None, agent: AgentUser | None) -> TransportExecResult:
         job = self._job_id()
-        d = f"{self._job_root}/{job}"
+        d = f"{self._agent_job_root if self._agent is not None else self._job_root}/{job}"
         started = self._monotonic()
         wait = self._inline_wait if timeout is None else min(self._inline_wait, timeout)
         raw = command.encode()
         encoded = base64.b64encode(raw).decode()
         seconds = max(1, int(wait))
         if len(encoded) > _PAYLOAD_CHARS:
-            self.put_file(f"{d}/cmd", raw)
-            argv = ["sh", "-c", _wrapper(d, job, "uploaded", seconds)]
+            self._put_file_as_image_user(f"{d}/cmd", raw)
+            argv = ["sh", "-c", _wrapper(d, job, "uploaded", seconds, agent)]
         else:
             mode = "arg" if len(raw) <= _INLINE_COMMAND_BYTES else "file"
-            argv = ["sh", "-c", _wrapper(d, job, mode, seconds), "_", *_split_args(encoded)]
+            argv = ["sh", "-c", _wrapper(d, job, mode, seconds, agent), "_", *_split_args(encoded)]
         result = self._exec(argv)
         if result.stdout.strip() != f"{DETACHED} {job}":
             return self._to_transport(result)
@@ -254,6 +344,28 @@ class ExecTransport(SandboxTransport):
         return self._file_api
 
     def put_file(self, path: str, content: bytes) -> None:
+        agent = self._agent
+        if agent is None:
+            self._put_file_as_image_user(path, content)
+            return
+        if self._use_file_api():
+            try:
+                self._put_file_api_as_agent(path, content, agent)
+                return
+            except _FileApiUnavailable:
+                pass
+        self._put_file_exec(path, content, agent.prefix())
+
+    def get_file(self, path: str) -> bytes:
+        agent = self._agent
+        if self._use_file_api():
+            try:
+                return self._get_file_api(path) if agent is None else self._get_file_api_as_agent(path, agent)
+            except _FileApiUnavailable:
+                pass
+        return self._get_file_exec(path, agent.prefix() if agent is not None else [])
+
+    def _put_file_as_image_user(self, path: str, content: bytes) -> None:
         if self._use_file_api():
             try:
                 self._put_file_api(path, content)
@@ -262,13 +374,56 @@ class ExecTransport(SandboxTransport):
                 pass
         self._put_file_exec(path, content)
 
-    def get_file(self, path: str) -> bytes:
-        if self._use_file_api():
-            try:
-                return self._get_file_api(path)
-            except _FileApiUnavailable:
-                pass
-        return self._get_file_exec(path)
+    def _staging(self) -> str:
+        return f"{self._agent_job_root}/{self._job_id()}"
+
+    def _put_file_api_as_agent(self, path: str, content: bytes, agent: AgentUser) -> None:
+        # The parts go to a root-owned directory, owned by the agent user; the agent user then writes
+        # the destination from them, so its permissions decide (the file API itself is not limited to them).
+        s = self._staging()
+        made = self._exec(["sh", "-c", 'mkdir -p "$1" && chmod 711 "$(dirname "$1")" "$1"', "_", s])
+        if made.exit_code != 0:
+            raise TransportError(f"cannot write {path}: could not create a staging directory: {made.stderr.strip()}")
+        size = self._file_part
+        parts = [f"{s}/{i}" for i in range(max(1, (len(content) + size - 1) // size))]
+        try:
+            for i, name in enumerate(parts):
+                self._api_upload(name, content[i * size : (i + 1) * size], mode="0600", owner=(agent.uid, agent.gid))
+            write = (
+                f'dest=$1; shift; mkdir -p "$(dirname "$dest")" 2>/dev/null; '
+                f'[ -d "$(dirname "$dest")" ] || exit {_EXIT_NOT_FOUND}; [ -d "$dest" ] && exit {_EXIT_IS_DIR}; '
+                f'[ ! -e "$dest" ] || [ -w "$dest" ] || exit {_EXIT_PERMISSION}; cat "$@" > "$dest"'
+            )
+            script = f'{shlex.join(agent.prefix())} sh -c {shlex.quote(write)} _ "$@"; rc=$?; rm -rf {shlex.quote(s)}; exit $rc'
+            self._raise_for_file_error(self._exec(["sh", "-c", script, "_", path, *parts]), path, "write")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self._exec(["rm", "-rf", s])
+            raise
+
+    def _get_file_api_as_agent(self, path: str, agent: AgentUser) -> bytes:
+        # The agent user copies the file into a directory of its own; root moves the copy to a directory
+        # the agent user cannot reach and checks it is a regular file of the agent user's before downloading.
+        s, r = self._staging(), self._staging()
+        read = (
+            f'[ -e "$1" ] || exit {_EXIT_NOT_FOUND}; [ -d "$1" ] && exit {_EXIT_IS_DIR}; '
+            f'[ -r "$1" ] || exit {_EXIT_PERMISSION}; cat "$1" > "$2"'
+        )
+        script = (
+            f's={shlex.quote(s)}; r={shlex.quote(r)}; '
+            f'mkdir -p "$(dirname "$s")" && chmod 711 "$(dirname "$s")" && mkdir -m 700 "$r" "$s" '
+            f'&& chown {agent.uid}:{agent.gid} "$s" || exit 125; '
+            f'{shlex.join(agent.prefix())} sh -c {shlex.quote(read)} _ "$1" "$s/f"; rc=$?; '
+            f'if [ "$rc" = 0 ]; then mv "$s/f" "$r/f" && [ -f "$r/f" ] && [ ! -L "$r/f" ] '
+            f'&& [ "$(ls -ln "$r/f" | awk \'{{print $3}}\')" = {agent.uid} ] || rc=125; fi; '
+            f'rm -rf "$s"; [ "$rc" = 0 ] || rm -rf "$r"; exit $rc'
+        )
+        self._raise_for_file_error(self._exec(["sh", "-c", script, "_", path]), path, "read")
+        try:
+            return self._get_file_api(f"{r}/f")
+        finally:
+            with contextlib.suppress(Exception):
+                self._exec(["rm", "-rf", r])
 
     def _file_api_error(self, exc: MicroVMFileError, path: str, verb: str) -> Exception:
         """The transport error for a failed file API call, or `_FileApiUnavailable` to fall back to exec."""
@@ -282,13 +437,15 @@ class ExecTransport(SandboxTransport):
             return _FileApiUnavailable()
         return TransportError(f"cannot {verb} {path}: {exc}")
 
-    def _api_upload(self, path: str, data: bytes) -> None:
+    def _api_upload(self, path: str, data: bytes, *, mode: str | None = None,
+                    owner: tuple[int, int] | None = None) -> None:
         client, microvm_id = self._client, self._microvm_id
         if client is None or microvm_id is None:
             raise TransportError("ExecTransport is not connected")
+        uid, gid = owner if owner is not None else (None, None)
         for attempt in (1, 2):
             try:
-                client.upload_file(microvm_id, path, data)
+                client.upload_file(microvm_id, path, data, mode=mode, uid=uid, gid=gid)
                 return
             except MicroVMFileError as exc:
                 if exc.status_code == 404 and attempt == 1:  # the parent directory is missing
@@ -326,7 +483,7 @@ class ExecTransport(SandboxTransport):
         except MicroVMClientError as exc:
             raise TransportError(f"cannot read {path}: {exc}") from exc
 
-    def _put_file_exec(self, path: str, content: bytes) -> None:
+    def _put_file_exec(self, path: str, content: bytes, prefix: list[str] | None = None) -> None:
         quoted = shlex.quote(path)
         chunks = [content[i : i + self._write_chunk] for i in range(0, len(content), self._write_chunk)] or [b""]
         for index, chunk in enumerate(chunks):
@@ -339,9 +496,10 @@ class ExecTransport(SandboxTransport):
                 else ""
             )
             script = f"{prepare}printf '%s' \"$@\" | base64 -d {redirect} {quoted}"
-            self._raise_for_file_error(self._exec(["sh", "-c", script, "_", *_split_args(encoded)]), path, "write")
+            argv = [*(prefix or []), "sh", "-c", script, "_", *_split_args(encoded)]
+            self._raise_for_file_error(self._exec(argv), path, "write")
 
-    def _get_file_exec(self, path: str) -> bytes:
+    def _get_file_exec(self, path: str, prefix: list[str] | None = None) -> bytes:
         quoted = shlex.quote(path)
         head = (
             f"[ -e {quoted} ] || exit {_EXIT_NOT_FOUND}; [ -d {quoted} ] && exit {_EXIT_IS_DIR}; "
@@ -349,7 +507,7 @@ class ExecTransport(SandboxTransport):
             f"__n=$(wc -c < {quoted} | tr -d ' '); echo \"$__n\"; "
             f'if [ "$__n" -le {self._read_chunk} ]; then base64 < {quoted}; fi'
         )
-        first = self._exec(["sh", "-c", head])
+        first = self._exec([*(prefix or []), "sh", "-c", head])
         self._raise_for_file_error(first, path, "read")
         size_line, _, rest = first.stdout.partition("\n")
         try:
@@ -362,7 +520,7 @@ class ExecTransport(SandboxTransport):
         blocks = (size + self._read_chunk - 1) // self._read_chunk
         for block in range(blocks):
             script = f"dd if={quoted} bs={self._read_chunk} skip={block} count=1 2>/dev/null | base64"
-            part = self._exec(["sh", "-c", script])
+            part = self._exec([*(prefix or []), "sh", "-c", script])
             self._raise_for_file_error(part, path, "read")
             data += base64.b64decode(part.stdout)
         return bytes(data)
@@ -393,6 +551,6 @@ class ExecTransport(SandboxTransport):
             raise TransportFileNotFoundError(f"cannot {verb} {path}: no such file or directory")
         if result.exit_code == _EXIT_PERMISSION or "Permission denied" in detail:
             raise TransportPermissionError(f"cannot {verb} {path}: permission denied")
-        if result.exit_code == _EXIT_IS_DIR:
+        if result.exit_code == _EXIT_IS_DIR or "Is a directory" in detail:
             raise TransportIsADirectoryError(f"cannot {verb} {path}: is a directory")
         raise TransportError(f"cannot {verb} {path}: exit code {result.exit_code}: {detail}")
