@@ -592,7 +592,7 @@ class MicroVMLifecycle:
                 if result.error:
                     raise SandboxError(f"template {name!r}: could not upload {result.path}: {result.error}")
             for command in setup:
-                result = backend.execute(command, timeout=setup_timeout)
+                result = backend.execute_as_image_user(command, timeout=setup_timeout)
                 if result.exit_code != 0:
                     raise SandboxError(
                         f"template {name!r}: setup command failed (exit {result.exit_code}): {command}\n"

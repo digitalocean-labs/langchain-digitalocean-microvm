@@ -238,6 +238,22 @@ def test_run_returns_output_and_exit_code(transport) -> None:
     assert (result.stdout, result.stderr, result.exit_code) == ("out\n", "err\n", 3)
 
 
+def test_run_as_image_user_asks_the_server_for_its_own_user(transport, monkeypatch) -> None:
+    sent: list[dict] = []
+    real = transport._request
+
+    def spy(method, path, **kwargs):
+        if path == "/v1/exec":
+            sent.append(kwargs["json"])
+        return real(method, path, **kwargs)
+
+    monkeypatch.setattr(transport, "_request", spy)
+    assert transport.run_as_image_user("echo hi").stdout == "hi\n"
+    assert transport.run("echo hi").stdout == "hi\n"
+    assert [body.get("as") for body in sent] == ["image", None]
+    assert transport._server_info.get("agent_uid", "missing") is None  # not root here: no agent user
+
+
 def test_a_command_longer_than_the_budget_becomes_a_polled_job(transport) -> None:
     started = time.monotonic()
     result = transport.run("sleep 1.5; echo late")
