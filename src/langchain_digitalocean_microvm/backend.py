@@ -73,6 +73,12 @@ class MicroVMSandbox(BaseSandbox):
         result = self._transport.run(command, timeout=timeout or self._default_timeout)
         return _execute_response(result)
 
+    def execute_as_image_user(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+        """Run `command` as the image's own user, not the agent user `execute` runs as (where the image
+        has one, see docs/reference.md); `build_template` runs its `setup` commands this way."""
+        result = self._transport.run_as_image_user(command, timeout=timeout or self._default_timeout)
+        return _execute_response(result)
+
     async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:  # noqa: ASYNC109
         """Async version of `execute`, using the transport's native async path."""
         result = await self._transport.arun(command, timeout=timeout or self._default_timeout)

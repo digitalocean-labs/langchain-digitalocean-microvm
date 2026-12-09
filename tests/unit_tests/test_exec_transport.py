@@ -30,7 +30,9 @@ from langchain_digitalocean_microvm.transport.errors import (
 )
 from langchain_digitalocean_microvm.transport.exec import (
     TIMEOUT_EXIT_CODE,
+    AgentUser,
     ExecTransport,
+    _parse_agent,
 )
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell required")
@@ -49,7 +51,7 @@ def connect(client: FakeMicroVMClient, microvm_id: str, tmp_path: Path, **kwargs
         client,  # type: ignore[arg-type]  # duck-typed double
         job_root=str(tmp_path / "jobs"),
         sleep=lambda s: time.sleep(min(s, 0.2)),
-        **kwargs,
+        **{"agent_user": False, **kwargs},
     )
     transport.connect(host=microvm_id, credentials=TransportCredentials(api_token="t"))
     return transport
@@ -272,3 +274,152 @@ def test_a_403_switches_the_transport_to_exec(vm_files, tmp_path, monkeypatch) -
     t.put_file(str(tmp_path / "one"), b"1")
     t.put_file(str(tmp_path / "two"), b"2")
     assert len(calls) == 1 and (tmp_path / "one").read_bytes() == b"1" and (tmp_path / "two").read_bytes() == b"2"
+
+
+# ---------------------------------------------------------------- agent user
+
+
+def _left(root: Path) -> list[Path]:
+    """Staging left behind, except downloaded copies (a later call's sweep removes those)."""
+    return [p for p in root.iterdir() if not p.name.endswith(".dl")] if root.exists() else []
+
+
+def _self_agent(tmp_path: Path) -> AgentUser:
+    """An agent user that is this process's own user; `env` stands in for setpriv (which needs root)."""
+    return AgentUser(os.getuid(), os.getgid(), "sandbox", str(tmp_path / "home"), ("SANDBOX_PROBE", "PORT"), ("env",))
+
+
+def test_detection_reads_the_agent_user_from_the_microvm() -> None:
+    root = "0\n1000:\nSANDBOX_AGENT_UID SANDBOX_TOKEN_FILE \n/usr/bin/setpriv\nsandbox:/home/sandbox\n"
+    agent = _parse_agent(root)
+    assert agent == AgentUser(1000, 1000, "sandbox", "/home/sandbox", ("SANDBOX_AGENT_UID", "SANDBOX_TOKEN_FILE", "PORT"))
+    assert agent.prefix() == ["setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--"]
+    assert _parse_agent("0\n1000:2000\n\n/usr/bin/setpriv\n\n") == AgentUser(1000, 2000, unset=("PORT",))
+    assert _parse_agent("1000\n1000:\n\n/usr/bin/setpriv\n\n") is None  # exec does not run as root
+    assert _parse_agent("0\n:\n\n/usr/bin/setpriv\n\n") is None  # the image names no agent user
+    with pytest.raises(TransportError, match="no setpriv"):
+        _parse_agent("0\n1000:\n\n\n\n")
+
+
+def test_connect_runs_one_detection_exec(vm, tmp_path) -> None:
+    client, microvm_id = vm
+    t = connect(client, microvm_id, tmp_path, agent_user=True)
+    assert len(client.exec_calls) == 1 and t.agent_user is None  # not root here
+
+
+def test_agent_commands_get_the_agent_environment(vm, tmp_path, monkeypatch) -> None:
+    client, microvm_id = vm
+    monkeypatch.setenv("SANDBOX_PROBE", "1")
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"))
+    out = t.run('printf "%s|%s|%s" "$HOME" "$USER" "${SANDBOX_PROBE-unset}"')
+    assert out.stdout == f"{tmp_path / 'home'}|sandbox|unset"
+    assert t.run_as_image_user('printf "%s" "${SANDBOX_PROBE-unset}"').stdout == "1"
+    assert not (tmp_path / "jobs").exists() and list((tmp_path / "ajobs").iterdir()) == []  # agent job root, cleaned
+
+
+def test_agent_long_command_runs_from_its_own_file(vm, tmp_path) -> None:
+    client, microvm_id = vm
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"))
+    command = "true " + "x" * 150_000 + "\necho long-ok"  # over _INLINE_COMMAND_BYTES: written to <job>/cmd
+    assert t.run(command).stdout == "long-ok\n"
+
+
+@pytest.mark.parametrize("file_api", [True, False])
+def test_agent_files_round_trip(vm, tmp_path, file_api) -> None:
+    client, microvm_id = vm
+    client.file_transfer = file_api
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"),
+                file_api=file_api, file_part=4)
+    target = tmp_path / "out" / "r.md"
+    t.put_file(str(target), b"0123456789")  # three parts through the file API
+    assert target.read_bytes() == b"0123456789"
+    assert t.get_file(str(target)) == b"0123456789"
+    t.put_file(str(target), b"")
+    assert t.get_file(str(target)) == b""
+    if file_api:
+        owners = {v for k, v in client.upload_owners.items() if k.startswith(str(tmp_path / "ajobs"))}
+        assert owners == {(os.getuid(), os.getgid(), "0600")}  # staging parts belong to the agent user
+    assert _left(tmp_path / "ajobs") == []  # staging removed
+
+
+@pytest.mark.parametrize("file_api", [True, False])
+def test_agent_file_errors(vm, tmp_path, file_api) -> None:
+    client, microvm_id = vm
+    client.file_transfer = file_api
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"),
+                file_api=file_api)
+    with pytest.raises(TransportFileNotFoundError):
+        t.get_file(str(tmp_path / "missing"))
+    with pytest.raises(TransportIsADirectoryError):
+        t.get_file(str(tmp_path))
+    with pytest.raises(TransportIsADirectoryError):
+        t.put_file(str(tmp_path), b"x")
+    if os.geteuid() != 0:
+        locked = tmp_path / "locked"
+        locked.write_text("x")
+        locked.chmod(0)
+        with pytest.raises(TransportPermissionError):
+            t.get_file(str(locked))
+        with pytest.raises(TransportPermissionError):
+            t.put_file(str(locked), b"y")
+    assert _left(tmp_path / "ajobs") == []
+
+
+def test_agent_download_refuses_a_copy_it_does_not_own(vm, tmp_path) -> None:
+    """A staging copy replaced by a link to another file is not downloaded."""
+    client, microvm_id = vm
+    secret = tmp_path / "secret"
+    secret.write_text("s")
+    client.file_transfer = True
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"),
+                file_api=True)
+    src = tmp_path / "src"
+    src.write_text("x")
+    # the "agent" (here: a shell that replaces its copy with a symlink) swaps the copy before root checks it
+    sneaky = AgentUser(os.getuid(), os.getgid(), switch=("sh", "-c", f'"$@"; ln -sf {secret} "$6"', "_"))
+    t._agent = sneaky
+    with pytest.raises(TransportError, match="exit code 125"):
+        t.get_file(str(src))
+    assert not [c for c in client.file_calls if c[0] == "GET"]  # never downloaded
+    assert _left(tmp_path / "ajobs") == []
+
+
+def test_agent_file_api_calls_per_file(vm, tmp_path) -> None:
+    """With the staging directory in place (the server creates it), a small upload is one file API call and
+    one exec call, and a download one exec call and one file API call."""
+    client, microvm_id = vm
+    client.file_transfer = True
+    (tmp_path / "ajobs").mkdir()
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"),
+                file_api=True)
+    target = tmp_path / "f.txt"
+    exec_before, files_before = len(client.exec_calls), len(client.file_calls)
+    t.put_file(str(target), b"hello")
+    assert (len(client.exec_calls) - exec_before, len(client.file_calls) - files_before) == (1, 1)
+    exec_before, files_before = len(client.exec_calls), len(client.file_calls)
+    assert t.get_file(str(target)) == b"hello"
+    assert (len(client.exec_calls) - exec_before, len(client.file_calls) - files_before) == (1, 1)
+
+
+def test_agent_sweep_removes_old_staging(vm, tmp_path) -> None:
+    client, microvm_id = vm
+    client.file_transfer = True
+    root = tmp_path / "ajobs"
+    old = root / "0123.dl"
+    old.mkdir(parents=True)
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(root), file_api=True)
+    (tmp_path / "f").write_bytes(b"x")
+    t.get_file(str(tmp_path / "f"))
+    assert not old.exists() and len(list(root.glob("*.dl"))) == 1  # the old copy swept, this one kept for later
+
+
+def test_agent_download_over_the_file_api_limit_is_not_copied(vm, tmp_path) -> None:
+    client, microvm_id = vm
+    client.file_transfer = True
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"),
+                file_api=True, file_api_max=4)
+    (tmp_path / "big").write_bytes(b"0123456789")
+    assert t.get_file(str(tmp_path / "big")) == b"0123456789"  # through exec
+    assert not [c for c in client.file_calls if c[0] == "GET"]
+    assert not list((tmp_path / "ajobs").glob("*.dl"))

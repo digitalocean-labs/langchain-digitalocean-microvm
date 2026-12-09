@@ -105,6 +105,7 @@ class FakeMicroVMClient:
         self.file_transfer = False  # the team's `file_transfer` feature (GET /microvms/options)
         self.file_cap = 64 * 1024 * 1024
         self.file_calls: list[tuple[str, str, str]] = []  # (PUT|GET, microvm id, path)
+        self.upload_owners: dict[str, tuple[int | None, int | None, str | None]] = {}  # path -> (uid, gid, mode)
         self.create_calls = 0
         self.get_calls = 0
         self.delete_calls = 0
@@ -338,11 +339,14 @@ class FakeMicroVMClient:
             raise MicroVMFileError(400, "path must be absolute and clean")
         return Path(path)
 
-    def upload_file(self, microvm_id: str, path: str, content: bytes, *, mode: str | None = None) -> dict[str, Any]:
+    def upload_file(self, microvm_id: str, path: str, content: bytes, *, mode: str | None = None,
+                    uid: int | None = None, gid: int | None = None) -> dict[str, Any]:
         self.file_calls.append(("PUT", microvm_id, path))
         target = self._file_gate(microvm_id, path)
         if len(content) > self.file_cap:
             raise MicroVMFileError(413, f"file exceeds the {self.file_cap} byte limit")
+        if not content:  # ExecTransport sends empty files through exec; the double refuses them
+            raise MicroVMFileError(411, "Content-Length is required")
         if not target.parent.is_dir():
             raise MicroVMFileError(404, "parent directory not found")
         if target.is_symlink() or target.is_dir():
@@ -350,9 +354,14 @@ class FakeMicroVMClient:
         tmp = target.with_name(f".{target.name}.upload")
         try:
             tmp.write_bytes(content)
+            if mode is not None:
+                os.chmod(tmp, int(mode, 8))
+            if uid is not None and gid is not None:
+                os.chown(tmp, uid, gid)
             os.replace(tmp, target)
         except PermissionError as exc:
             raise MicroVMFileError(403, "the container user cannot write the file") from exc
+        self.upload_owners[path] = (uid, gid, mode)
         return {"path": path, "size_bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
 
     def download_file(self, microvm_id: str, path: str) -> bytes:

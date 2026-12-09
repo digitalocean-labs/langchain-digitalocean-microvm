@@ -489,16 +489,22 @@ class MicroVMClient:
             truncated=bool(data.get("truncated", False)),
         )
 
-    def upload_file(self, microvm_id: str, path: str, content: bytes, *, mode: str | None = None) -> dict[str, Any]:
+    def upload_file(self, microvm_id: str, path: str, content: bytes, *, mode: str | None = None,
+                    uid: int | None = None, gid: int | None = None) -> dict[str, Any]:
         """PUT .../files: write one regular file (absolute `path`, parent directory present) into the workload.
 
-        The request carries the content's SHA-256, which the API verifies before replacing the file. Returns
-        `path`, `size_bytes`, `sha256`, `mode`, `uid` and `gid`. Needs the `microvm:update` scope, and the
-        `file_transfer` feature in `options()`. A non-2xx answer raises `MicroVMFileError`.
+        The request carries the content's SHA-256, which the API verifies before replacing the file. `mode`
+        (octal, e.g. "0600") and the owner `uid`/`gid` (both or neither) default to 0644 and the container's
+        user. Returns `path`, `size_bytes`, `sha256`, `mode`, `uid` and `gid`. Needs the `microvm:update`
+        scope, and the `file_transfer` feature in `options()`. A non-2xx answer raises `MicroVMFileError`.
         """
+        if (uid is None) != (gid is None):
+            raise ValueError("pass both uid and gid, or neither")
         params = {"path": path, "sha256": hashlib.sha256(content).hexdigest()}
         if mode is not None:
             params["mode"] = mode
+        if uid is not None:
+            params["uid"], params["gid"] = str(uid), str(gid)
         response = self._request(
             "PUT", f"/microvms/{microvm_id}/files", params=params, content=content,
             headers={"Content-Type": "application/octet-stream"}, timeout=FILE_TIMEOUT, file_errors=True,

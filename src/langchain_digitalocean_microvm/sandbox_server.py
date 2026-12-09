@@ -10,8 +10,8 @@ EndpointTransport installs over exec into any image that has python3
 Routes (everything except the first two needs `x-api-key: <sandbox token>`):
 
     GET  /, /healthz           liveness, constant body
-    GET  /v1/info              {"server": "microvm-sandbox", "protocol": 2, "origin", ...}
-    POST /v1/exec              {"command", "timeout", "budget"?, "cwd"?}: starts the
+    GET  /v1/info              {"server": "microvm-sandbox", "protocol": 2, "origin", "agent_uid", ...}
+    POST /v1/exec              {"command", "timeout", "budget"?, "cwd"?, "as"?}: starts the
                                command (bash, else sh) and waits up to `budget`
                                seconds; answers its result, or {"status": "running",
                                "job_id"} when it is still running
@@ -35,18 +35,35 @@ The sandbox token is read from the token file on every request (cached by
 modification time), falling back to $SANDBOX_TOKEN; with neither, every
 authenticated route answers 401. The server logs nothing: request headers
 carry credentials.
+
+Agent user: when the server runs as root and $SANDBOX_AGENT_UID is set (gid
+$SANDBOX_AGENT_GID, default the same number), commands run as that user and
+the file routes open files as that user, so they get its permissions and new
+files are its own. At start the server gives the user a passwd and group entry
+when it has none (`sandbox`, home /home/sandbox), creates its home and
+ExecTransport's staging directory (/var/lib/microvm-exec, mode 0711), sets `/`
+to mode 1777 (like /tmp: anyone may create entries, only an entry's owner may
+rename or remove it) and keeps its jobs in a root-only directory. A command's
+environment is the server's without the SANDBOX_* variables and PORT, with
+HOME, USER and LOGNAME of the agent user. `/v1/exec` with `"as": "image"` runs
+one command as the server's own user (template setup). Without the variable,
+or when the server does not run as root, everything runs as the server's own
+user.
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import hmac
 import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -66,6 +83,58 @@ INLINE_OUTPUT = 256 * 1024  # stdout + stderr up to this size come back in the r
 JOB_TTL = 600.0  # seconds a finished job (and its idempotency key) is kept
 TIMEOUT_EXIT_CODE = 124
 _CHUNK = 1024 * 1024
+AGENT_UID_ENV = "SANDBOX_AGENT_UID"
+AGENT_GID_ENV = "SANDBOX_AGENT_GID"
+AGENT_NAME = "sandbox"
+AGENT_HOME = "/home/sandbox"
+AGENT_JOB_ROOT = "/var/lib/microvm-sandbox/jobs"  # root-only: root writes job output there
+EXEC_STAGING_ROOT = "/var/lib/microvm-exec"  # created for ExecTransport (root-owned, mode 0711)
+
+# Opens one path for the server; runs as the agent user (`python3 -c _OPENER_SOURCE <fd>`) and hands
+# the open descriptor back over a Unix socket, so permission checks are the agent user's. The server
+# also runs `open_path` itself when there is no agent user (one implementation for both).
+_OPENER_SOURCE = r'''
+import errno, json, os, socket, stat, sys
+
+def open_path(path, op, truncate=False):
+    if op == "read":
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), path)
+        return fd
+    if op != "write":
+        raise ValueError(op)
+    os.makedirs(os.path.dirname(path) or "/", exist_ok=True)
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC | (os.O_TRUNC if truncate else 0), 0o644)
+
+def serve(fd):
+    sock = socket.socket(fileno=fd)
+    buf = b""
+    while True:
+        while b"\n" not in buf:
+            data = sock.recv(65536)
+            if not data:
+                return
+            buf += data
+        line, buf = buf.split(b"\n", 1)
+        req = json.loads(line)
+        try:
+            opened = open_path(req["path"], req["op"], bool(req.get("truncate")))
+        except OSError as exc:
+            sock.sendall(json.dumps({"errno": exc.errno or errno.EIO}).encode() + b"\n")
+            continue
+        try:
+            socket.send_fds(sock, [b"{}\n"], [opened])
+        finally:
+            os.close(opened)
+
+if __name__ == "__main__":
+    serve(int(sys.argv[1]))
+'''
+_opener_namespace: dict = {"__name__": "sandbox_server_opener"}
+exec(compile(_OPENER_SOURCE, "<opener>", "exec"), _opener_namespace)  # noqa: S102 - our own constant
+open_path = _opener_namespace["open_path"]
 
 
 class _Token:
@@ -93,10 +162,169 @@ class _Token:
             return self._value
 
 
+class Agent:
+    """The unprivileged user commands and file routes run as (see the module docstring)."""
+
+    def __init__(self, uid: int, gid: int, name: str = AGENT_NAME, home: str = AGENT_HOME) -> None:
+        self.uid, self.gid, self.name, self.home = uid, gid, name, home
+
+    def env(self, base: dict[str, str]) -> dict[str, str]:
+        env = {k: v for k, v in base.items() if not k.startswith("SANDBOX_") and k != "PORT"}
+        env.update(HOME=self.home, USER=self.name, LOGNAME=self.name)
+        return env
+
+    def popen_kwargs(self) -> dict:
+        """Keyword arguments that start a process as this user, with its environment."""
+        return {"user": self.uid, "group": self.gid, "extra_groups": [], "env": self.env(dict(os.environ))}
+
+
+def agent_from_env(environ: dict[str, str] | os._Environ, euid: int) -> Agent | None:
+    """The agent user $SANDBOX_AGENT_UID names, or None (unset, or the server is not root)."""
+    raw = (environ.get(AGENT_UID_ENV) or "").strip()
+    if not raw or euid != 0:
+        return None
+    uid = int(raw)
+    gid = int((environ.get(AGENT_GID_ENV) or "").strip() or uid)
+    if uid <= 0 or gid <= 0:
+        raise ValueError(f"{AGENT_UID_ENV} and {AGENT_GID_ENV} must name a user other than root")
+    return Agent(uid, gid)
+
+
+def _entries(path: str) -> list[list[str]]:
+    try:
+        with open(path) as f:
+            return [line.rstrip("\n").split(":") for line in f if line.strip() and not line.startswith("#")]
+    except FileNotFoundError:
+        return []
+
+
+def prepare_agent(agent: Agent, root: str = "/") -> Agent:
+    """Give the agent user an account, a home and a writable `/` (idempotent). `root` is for tests."""
+    def at(path: str) -> str:
+        return os.path.join(root, path.lstrip("/"))
+
+    passwd = [e for e in _entries(at("/etc/passwd")) if len(e) >= 7]
+    known = next((e for e in passwd if e[2] == str(agent.uid)), None)
+    if known is not None:
+        agent = Agent(agent.uid, agent.gid, known[0], known[5] or AGENT_HOME)
+    else:
+        names = {e[0] for e in passwd}
+        name = AGENT_NAME if AGENT_NAME not in names else f"{AGENT_NAME}{agent.uid}"
+        agent = Agent(agent.uid, agent.gid, name, AGENT_HOME)
+        os.makedirs(at("/etc"), exist_ok=True)
+        with open(at("/etc/passwd"), "a") as f:
+            f.write(f"{name}:x:{agent.uid}:{agent.gid}::{agent.home}:/bin/sh\n")
+    groups = [e for e in _entries(at("/etc/group")) if len(e) >= 3]
+    if not any(e[2] == str(agent.gid) for e in groups):
+        names = {e[0] for e in groups}
+        group = agent.name if agent.name not in names else f"{AGENT_NAME}{agent.gid}"
+        with open(at("/etc/group"), "a") as f:
+            f.write(f"{group}:x:{agent.gid}:\n")
+    home = at(agent.home)
+    if not os.path.isdir(home):
+        os.makedirs(home, mode=0o755)
+        os.chown(home, agent.uid, agent.gid)
+    exec_root = at(EXEC_STAGING_ROOT)  # ExecTransport's job and staging directory (transport/exec.py)
+    os.makedirs(exec_root, mode=0o711, exist_ok=True)
+    os.chmod(exec_root, 0o711)
+    state = at(os.path.dirname(AGENT_JOB_ROOT))  # the token's directory too
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    os.chmod(state, 0o700)
+    os.chmod(at("/"), 0o1777)
+    if os.path.isdir(at("/tmp")):
+        os.chmod(at("/tmp"), 0o1777)
+    return agent
+
+
+class _OpenerGone(Exception):
+    """The opener process is not there (not started yet, or stopped): start it again."""
+
+
+class _Opener:
+    """Opens paths as the agent user, through one long-lived helper process (_OPENER_SOURCE)."""
+
+    def __init__(self, agent: Agent | None) -> None:
+        self._agent = agent
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._sock: socket.socket | None = None
+
+    def open(self, path: str, op: str, truncate: bool = False) -> int:
+        """An open descriptor for `path` (op "read" or "write"); raises OSError like os.open."""
+        if self._agent is None:
+            return open_path(path, op, truncate)
+        request = json.dumps({"path": path, "op": op, "truncate": truncate}).encode() + b"\n"
+        with self._lock:
+            for attempt in (1, 2):
+                try:
+                    return self._call(request)
+                except _OpenerGone:
+                    self._stop()
+                    if attempt == 2:
+                        raise OSError(errno.EIO, "the file opener did not answer", path) from None
+        raise AssertionError("unreachable")
+
+    def _call(self, request: bytes) -> int:
+        if self._sock is None:
+            self._start()
+        sock = self._sock
+        assert sock is not None
+        try:
+            sock.sendall(request)
+            buf, fds = b"", []
+            while not buf.endswith(b"\n"):
+                data, new_fds, _flags, _addr = socket.recv_fds(sock, 4096, 1)
+                if not data:
+                    raise _OpenerGone
+                buf += data
+                fds += new_fds
+        except (OSError, ValueError) as exc:
+            raise _OpenerGone from exc
+        answer = json.loads(buf)
+        if "errno" in answer:
+            for fd in fds:
+                os.close(fd)
+            code = int(answer["errno"])
+            raise OSError(code, os.strerror(code))
+        if len(fds) != 1:
+            raise _OpenerGone
+        return fds[0]
+
+    def _start(self) -> None:
+        agent = self._agent
+        assert agent is not None
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self._proc = subprocess.Popen(
+                [sys.executable or "python3", "-c", _OPENER_SOURCE, str(theirs.fileno())], pass_fds=[theirs.fileno()],
+                cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True, **agent.popen_kwargs())
+        except BaseException:
+            ours.close()
+            raise
+        finally:
+            theirs.close()
+        ours.settimeout(30.0)
+        self._sock = ours
+
+    def _stop(self) -> None:
+        if self._sock is not None:
+            self._sock.close()
+            self._sock = None
+        if self._proc is not None:
+            try:
+                self._proc.kill()
+                self._proc.wait(timeout=5.0)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            self._proc = None
+
+
 class _Job:
     """One command, its output captured to files in its own directory."""
 
-    def __init__(self, root: str, command: str, timeout: float, cwd: str | None) -> None:
+    def __init__(self, root: str, command: str, timeout: float, cwd: str | None,
+                 agent: Agent | None = None) -> None:
         self.id = uuid.uuid4().hex
         self.dir = os.path.join(root, self.id)
         os.makedirs(self.dir, mode=0o700)
@@ -106,8 +334,10 @@ class _Job:
             # The command travels as an argument, never written to disk (a recursive
             # grep inside the VM must not find its own pattern), in its own session so
             # that a timeout or cancel kills everything it started.
+            # As the agent user when there is one; the output files stay root's (open descriptors).
             self.proc = subprocess.Popen([shell, "-c", command], cwd=cwd or "/", stdin=subprocess.DEVNULL,
-                                         stdout=out, stderr=err, start_new_session=True)
+                                         stdout=out, stderr=err, start_new_session=True,
+                                         **(agent.popen_kwargs() if agent is not None else {}))
         self.started = time.monotonic()
         self.finished_at: float | None = None
         self.exit_code: int | None = None
@@ -171,12 +401,13 @@ class _Jobs:
         self._lock = threading.Lock()
         threading.Thread(target=self._collect_garbage, daemon=True).start()
 
-    def start(self, key: str | None, command: str, timeout: float, cwd: str | None) -> _Job:
+    def start(self, key: str | None, command: str, timeout: float, cwd: str | None,
+              agent: Agent | None = None) -> _Job:
         with self._lock:
             if key and key in self._keys and self._keys[key] in self._jobs:
                 return self._jobs[self._keys[key]]  # a retry of a request we already ran
             os.makedirs(self.root, mode=0o700, exist_ok=True)
-            job = _Job(self.root, command, timeout, cwd)
+            job = _Job(self.root, command, timeout, cwd, agent)
             self._jobs[job.id] = job
             if key:
                 self._keys[key] = job.id
@@ -200,7 +431,9 @@ class _Jobs:
                     del self._keys[key]
 
 
-def make_handler(token: _Token, jobs: _Jobs) -> type[BaseHTTPRequestHandler]:
+def make_handler(token: _Token, jobs: _Jobs, agent: Agent | None = None) -> type[BaseHTTPRequestHandler]:
+    opener = _Opener(agent)
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = SERVER_NAME
@@ -277,6 +510,7 @@ def make_handler(token: _Token, jobs: _Jobs) -> type[BaseHTTPRequestHandler]:
             try:
                 if parts == ["v1", "info"] and self.command == "GET":
                     return self._json(200, {"server": SERVER_NAME, "protocol": PROTOCOL, "origin": ORIGIN,
+                                            "agent_uid": agent.uid if agent is not None else None,
                                             "max_sync_budget": MAX_SYNC_BUDGET, "max_output": MAX_OUTPUT,
                                             "inline_output": INLINE_OUTPUT})
                 if parts == ["v1", "exec"] and self.command == "POST":
@@ -319,7 +553,11 @@ def make_handler(token: _Token, jobs: _Jobs) -> type[BaseHTTPRequestHandler]:
             cwd = req.get("cwd")
             if cwd is not None and not os.path.isdir(cwd):
                 return self._error(400, "bad_cwd", str(cwd))
-            job = jobs.start(self.headers.get("x-idempotency-key") or None, command, timeout, cwd)
+            run_as = req.get("as") or "agent"
+            if run_as not in ("agent", "image"):
+                raise ValueError('"as" must be "agent" or "image"')
+            job = jobs.start(self.headers.get("x-idempotency-key") or None, command, timeout, cwd,
+                             agent if run_as == "agent" else None)
             job.done.wait(self._budget(req.get("budget", MAX_SYNC_BUDGET)))
             self._json(200, job.status())
 
@@ -367,10 +605,8 @@ def make_handler(token: _Token, jobs: _Jobs) -> type[BaseHTTPRequestHandler]:
             if os.path.isdir(path):
                 return self._error(409, "is_directory", path)
             try:
-                os.makedirs(os.path.dirname(path) or "/", exist_ok=True)
-                mode = "r+b" if offset and os.path.exists(path) else "wb"
                 digest, size = hashlib.sha256(), 0
-                with open(path, mode) as f:
+                with os.fdopen(opener.open(path, "write", truncate=not offset), "wb") as f:
                     if offset:
                         f.seek(offset)
                     for buf in self._body():
@@ -388,16 +624,16 @@ def make_handler(token: _Token, jobs: _Jobs) -> type[BaseHTTPRequestHandler]:
             path = query.get("path", "")
             if not path.startswith("/"):
                 return self._error(400, "invalid_path", path)
-            self._send_file(path)
+            self._send_file(path, opener.open)
 
-        def _send_file(self, path: str) -> None:
+        def _send_file(self, path: str, open_fd=None) -> None:  # noqa: ANN001 - _Opener.open or None
             if os.path.isdir(path):
                 return self._error(409, "is_directory", path)
             try:
-                f = open(path, "rb")  # noqa: SIM115 - closed below
+                fd = open_fd(path, "read") if open_fd is not None else open_path(path, "read")
             except OSError as exc:
                 return self._file_error(exc, path)
-            with f:
+            with os.fdopen(fd, "rb") as f:
                 total = os.fstat(f.fileno()).st_size
                 start, end, status = 0, total - 1, 200
                 rng = self.headers.get("Range", "")
@@ -436,9 +672,11 @@ class _Server(ThreadingHTTPServer):
     request_queue_size = 128
 
 
-def serve(port: int = DEFAULT_PORT, *, token_file: str = DEFAULT_TOKEN_FILE, job_root: str = DEFAULT_JOB_ROOT,
-          host: str = "0.0.0.0") -> None:  # noqa: S104 - the MicroVM's port is only reachable through its endpoint
-    server = _Server((host, port), make_handler(_Token(token_file), _Jobs(job_root)))
+def serve(port: int = DEFAULT_PORT, *, token_file: str = DEFAULT_TOKEN_FILE, job_root: str | None = None,
+          host: str = "0.0.0.0", agent: Agent | None = None) -> None:  # noqa: S104 - reachable only through the endpoint
+    if job_root is None:
+        job_root = AGENT_JOB_ROOT if agent is not None else DEFAULT_JOB_ROOT
+    server = _Server((host, port), make_handler(_Token(token_file), _Jobs(job_root), agent))
     server.serve_forever()
 
 
@@ -446,10 +684,13 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="MicroVM sandbox server")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT") or DEFAULT_PORT))
     parser.add_argument("--token-file", default=os.environ.get("SANDBOX_TOKEN_FILE") or DEFAULT_TOKEN_FILE)
-    parser.add_argument("--job-root", default=os.environ.get("SANDBOX_JOB_ROOT") or DEFAULT_JOB_ROOT)
+    parser.add_argument("--job-root", default=os.environ.get("SANDBOX_JOB_ROOT") or None)
     parser.add_argument("--host", default="0.0.0.0")  # noqa: S104
     args = parser.parse_args(argv)
-    serve(args.port, token_file=args.token_file, job_root=args.job_root, host=args.host)
+    agent = agent_from_env(os.environ, os.geteuid())
+    if agent is not None:
+        agent = prepare_agent(agent)
+    serve(args.port, token_file=args.token_file, job_root=args.job_root, host=args.host, agent=agent)
 
 
 if __name__ == "__main__":

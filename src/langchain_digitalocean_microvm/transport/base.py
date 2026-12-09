@@ -84,6 +84,14 @@ class SandboxTransport(ABC):
         connectivity/protocol failures.
         """
 
+    def run_as_image_user(self, command: str, *, timeout: float | None = None) -> TransportExecResult:
+        """Run `command` as the image's own user (template setup commands).
+
+        A transport whose `run()` runs commands as an agent user other than the
+        image's (see sandbox_server.py) overrides this; by default it is `run()`.
+        """
+        return self.run(command, timeout=timeout)
+
     @abstractmethod
     def put_file(self, path: str, content: bytes) -> None:
         """Write `content` to `path` on the remote host.

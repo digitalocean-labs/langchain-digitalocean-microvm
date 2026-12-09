@@ -6,6 +6,10 @@ MicroVM (the shell wrapper, chunked file transfer, BaseSandbox's generated
 scripts) without credentials. Paths are real local paths under a temporary
 directory, as they are real paths inside a MicroVM.
 
+`TestExecTransportAgentStandard` runs it through ExecTransport with an agent
+user (this process's own user, `env` in place of setpriv) and the file API,
+so files go through the staging directories.
+
 `TestEndpointTransportStandard` runs the same suite through EndpointTransport
 against the real sandbox server as a local process behind a fake edge
 (tests/unit_tests/endpoint_harness.py).
@@ -42,7 +46,7 @@ from langchain_digitalocean_microvm.backend import MicroVMSandbox
 from langchain_digitalocean_microvm.models import MicroVMSize
 from langchain_digitalocean_microvm.transport.base import TransportCredentials
 from langchain_digitalocean_microvm.transport.endpoint import EndpointTransport
-from langchain_digitalocean_microvm.transport.exec import ExecTransport
+from langchain_digitalocean_microvm.transport.exec import AgentUser, ExecTransport
 
 pytestmark = [
     pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell required"),
@@ -74,6 +78,40 @@ class TestExecTransportStandard(SandboxIntegrationTests):
             yield MicroVMSandbox(microvm_id=state.id, transport=transport)
         finally:
             shutil.rmtree(_ROOT, ignore_errors=True)
+
+
+_AGENT_ROOT = tempfile.mkdtemp(prefix="ldm-standard-agent-")
+
+
+class TestExecTransportAgentStandard(SandboxIntegrationTests):
+    locals().update(upstream_gaps() | local_host_gaps())
+
+    @property
+    def sandbox_root_dir(self) -> str:
+        return f"{_AGENT_ROOT}/ops/"
+
+    @pytest.fixture(scope="class")
+    def sandbox(self) -> Iterator[SandboxBackendProtocol]:
+        import os
+
+        client = FakeMicroVMClient()
+        client.file_transfer = True
+        state = client.create(name="std-agent", oci_ref="img", region="mkc1", size=MicroVMSize(1, 2048))
+        client.get(state.id)  # settle to running
+        agent = AgentUser(os.getuid(), os.getgid(), "sandbox", f"{_AGENT_ROOT}/home", ("PORT",), ("env",))
+        transport = ExecTransport(
+            client,  # type: ignore[arg-type]  # duck-typed double
+            job_root=f"{_AGENT_ROOT}/jobs",
+            agent_job_root=f"{_AGENT_ROOT}/agent-jobs",
+            agent_user=agent,
+            file_api=True,
+            sleep=lambda s: time.sleep(min(s, 0.05)),
+        )
+        transport.connect(host=state.id, credentials=TransportCredentials(api_token="t"))
+        try:
+            yield MicroVMSandbox(microvm_id=state.id, transport=transport)
+        finally:
+            shutil.rmtree(_AGENT_ROOT, ignore_errors=True)
 
 
 _EP_ROOT = tempfile.mkdtemp(prefix="ldm-standard-ep-")

@@ -30,11 +30,11 @@ MODES (.env)
   $TMPDIR/microvm_sandbox_local/; no credentials, no network.
 - DO_MICROVM_TRANSPORT=endpoint (default when unset) or exec: real MicroVMs from
   DO_MICROVM_IMAGE: a linux/amd64 image that keeps running, has sh, coreutils
-  and python3, and whose user can write to `/` (subagents write /outputs/...,
-  deepagents offloads to /large_tool_results/): the image
-  scripts/build_sandbox_image.py pushes
-  (python:3.12-slim as root, port 8080). The microvm-subagent image runs as
-  uid 1000 and cannot write there. DO_MICROVM_* set in the shell win over
+  and python3, and whose agent user can write to `/` (subagents write
+  /outputs/..., deepagents offloads to /large_tool_results/): the image
+  scripts/build_sandbox_image.py pushes (python:3.12-slim, the sandbox server
+  on port 8080 as root, agent commands as uid 1000). The microvm-subagent image
+  runs an Agent Server and is not a sandbox image. DO_MICROVM_* set in the shell win over
   .env: `DO_MICROVM_TRANSPORT=exec uv run ...`. The endpoint transport also
   needs DO_MICROVM_ACCESS_TOKEN.
   Paused MicroVMs count against your team's MicroVM limit: delete a thread's

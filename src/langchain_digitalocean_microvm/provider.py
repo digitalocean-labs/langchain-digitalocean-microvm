@@ -344,9 +344,11 @@ class MicroVMLifecycle:
         """Prepare a sandbox once and checkpoint it, so new sandboxes start from it warm.
 
         Boots a temporary MicroVM from the configured image, uploads
-        `seed_files`, runs each `setup` command (e.g. `pip install ...`;
-        a non-zero exit raises), checkpoints it and deletes the temporary
-        MicroVM. Reuses an existing checkpoint built from the same inputs
+        `seed_files` (as the agent user where the image has one), runs each
+        `setup` command as the image's user (`execute_as_image_user`: on the
+        image scripts/build_sandbox_image.py builds that is root, so
+        `apt-get install ...` works; a non-zero exit raises), checkpoints it
+        and deletes the temporary MicroVM. Reuses an existing checkpoint built from the same inputs
         unless `rebuild=True`. Checkpoints outlive their MicroVM and do not
         count as MicroVMs; `delete_template` removes one.
 
@@ -501,9 +503,9 @@ class MicroVMLifecycle:
         if template is None and not self.config.image:
             raise SandboxError(
                 "A sandbox image is required: set DO_MICROVM_IMAGE to a linux/amd64 container image "
-                "that keeps running and ships sh, coreutils and python3; for deepagents its user must be able "
-                "to write to / (scripts/build_sandbox_image.py builds one). Not DO_MICROVM_AGENT_IMAGE: that "
-                "image runs an Agent Server as uid 1000"
+                "that keeps running and ships sh, coreutils and python3; for deepagents the user agent commands "
+                "run as must be able to write to / (scripts/build_sandbox_image.py builds one). Not "
+                "DO_MICROVM_AGENT_IMAGE: that image runs an Agent Server as uid 1000"
             )
         name = self._name(sandbox_id)
         try:
@@ -592,7 +594,7 @@ class MicroVMLifecycle:
                 if result.error:
                     raise SandboxError(f"template {name!r}: could not upload {result.path}: {result.error}")
             for command in setup:
-                result = backend.execute(command, timeout=setup_timeout)
+                result = backend.execute_as_image_user(command, timeout=setup_timeout)
                 if result.exit_code != 0:
                     raise SandboxError(
                         f"template {name!r}: setup command failed (exit {result.exit_code}): {command}\n"

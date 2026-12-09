@@ -105,7 +105,7 @@ With `DO_MICROVM_TRANSPORT=local` the sandbox is a local directory.
 | Variable | Description |
 | --- | --- |
 | `DO_MICROVM_API_TOKEN` | DigitalOcean API token with `microvm:create/read/update/delete` (update covers pause, resume and exec). |
-| `DO_MICROVM_IMAGE` | Sandbox image: `linux/amd64`, keeps running, ships `sh`, coreutils and `python3`. For agents, its user must be able to write to `/`; `scripts/build_sandbox_image.py` builds one (no Docker needed). |
+| `DO_MICROVM_IMAGE` | Sandbox image: `linux/amd64`, keeps running, ships `sh`, coreutils and `python3`. For agents, the user agent commands run as must be able to write to `/`; `scripts/build_sandbox_image.py` builds one (no Docker needed), whose sandbox server runs as root and agent commands as uid 1000 (see [Agent user](docs/reference.md#agent-user); template `setup` runs as root). |
 | `DO_MICROVM_TRANSPORT` | `endpoint` (default): commands and files over the MicroVM's HTTPS endpoint to a small server inside it (the sandbox image runs it; any image with `python3` gets it installed on first connect); needs `DO_MICROVM_ACCESS_TOKEN`. `exec`: everything through the MicroVMs exec API (slower, rate limited). `local`: everything local. |
 | `DO_MICROVM_HTTP_PORT` | The port the image serves HTTP on (default `8080`). |
 | `DO_MICROVM_SIZE` | `1vcpu-2gb` (default), `2vcpu-4gb`, ... (`GET /v2/microvms/options` lists your team's). |

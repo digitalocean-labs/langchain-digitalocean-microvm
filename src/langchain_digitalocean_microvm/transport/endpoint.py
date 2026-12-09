@@ -451,8 +451,16 @@ class EndpointTransport(SandboxTransport):
     def run(self, command: str, *, timeout: float | None = None) -> TransportExecResult:
         if self._fallback is not None:
             return self._fallback.run(command, timeout=timeout)
+        return self._run(command, timeout, {})
+
+    def run_as_image_user(self, command: str, *, timeout: float | None = None) -> TransportExecResult:
+        if self._fallback is not None:
+            return self._fallback.run_as_image_user(command, timeout=timeout)
+        return self._run(command, timeout, {"as": "image"})
+
+    def _run(self, command: str, timeout: float | None, extra: dict[str, Any]) -> TransportExecResult:
         started = self._monotonic()
-        body: dict[str, Any] = {"command": command, "budget": self._sync_budget}
+        body: dict[str, Any] = {"command": command, "budget": self._sync_budget, **extra}
         if timeout is not None:
             body["timeout"] = timeout
         data = self._ok_json(self._request("POST", "/v1/exec", key=self._new_key(), json=body), "exec")

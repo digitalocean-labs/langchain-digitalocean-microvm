@@ -69,12 +69,42 @@ out `creating`/`pausing`/`resuming`, delete and recreate `failed`, retry once
 on `unknown`. A `terminating` leftover with the same name is ignored. The
 local branch keeps an in-memory status per sandbox instead of calling the API.
 
+## Agent user
+
+The image `scripts/build_sandbox_image.py` builds sets `SANDBOX_AGENT_UID=1000` in its environment
+(`--agent-uid N` picks another uid, `--agent-uid none` leaves it out). The sandbox server runs as root;
+with that variable it runs agent commands as uid 1000 (`sandbox`, home `/home/sandbox`):
+
+- **What runs as the agent user.** `execute`, the file tools `BaseSandbox` builds on it, and
+  `upload_files` / `download_files`: they get that user's permissions and files they create are its own.
+  The server's token (`/var/lib/microvm-sandbox/token`, root only) and its processes are out of the
+  agent user's reach.
+- **Paths.** The server sets `/` to mode 1777 (like `/tmp`), so agents create top-level paths of their own
+  (`/outputs/...`, `/report.md`, deepagents' `/large_tool_results/`) and cannot rename or remove root's.
+- **Environment.** The image's, without the `SANDBOX_*` variables and `PORT`, with the agent user's `HOME`,
+  `USER` and `LOGNAME`.
+- **Packages.** Agent commands cannot install system packages; `pip install` installs into
+  `/home/sandbox/.local`. Put system packages in the image or in a template's `setup` (below).
+- **Commands as the image's user.** `build_template` runs its `setup` commands as the image's user (root),
+  for example `setup=["apt-get update -qq && apt-get install -y -qq jq"]`; sandboxes created from the
+  template use what setup installed. `MicroVMSandbox.execute_as_image_user(command)` runs one command the
+  same way (`SandboxTransport.run_as_image_user()` underneath; a transport that does not override it runs
+  `run()`). Keep it out of an agent's tools: it is for the code that prepares a sandbox.
+- **Exec transport.** `ExecTransport` reads the variable on connect (one exec call) and starts commands
+  with `setpriv`. With the file API it passes each file through a staging copy in `/var/lib/microvm-exec`,
+  so an upload is one file API call per 8 MiB part plus one exec call, and a download one exec call plus
+  one file API call; a file over the file API's 64 MiB goes through exec. The endpoint transport needs
+  no extra calls.
+- **Other images.** An image without the variable, or whose server does not run as root (an image with
+  another user, the server installed over exec), runs everything as its own user.
+
 ## Sandbox templates (warm start)
 
 `MicroVMLifecycle.build_template(name, setup=[...], seed_files=[...], rebuild=False)` boots a
 temporary MicroVM from `DO_MICROVM_IMAGE` (tags `microvm-sandbox`, `microvm-template`), uploads
-the seed files, runs each setup command through `execute` (detached and polled, so long
-`pip install`s are fine; `setup_timeout`, default 900 s, per command; a non-zero exit raises),
+the seed files (as the agent user, see [Agent user](#agent-user)), runs each setup command as the
+image's user through `execute_as_image_user` (detached and polled, so long installs are fine; a `pip install`
+there installs for every user; `setup_timeout`, default 900 s, per command; a non-zero exit raises),
 checkpoints it as `microvm-template-<name>-<hash>` and deletes the temporary MicroVM. The hash
 covers the name, image, size, port, setup commands, seed files (path and content) and outbound policy, so the
 same inputs reuse an AVAILABLE checkpoint and any change builds a new one. It returns a
@@ -456,16 +486,16 @@ async def make_graph(config, runtime):          # langgraph.json: "./agent.py:ma
 - deepagents cannot enforce `permissions` on a backend that runs commands, so
   a sandboxed subagent with (or inheriting) rules is refused with a clear
   error; `permissions: []` on the spec opts out (the VM is the boundary).
-- The sandbox image's user must be able to write to `/`: the model picks
-  absolute paths itself (`/outputs/...`, `/report.md`) and deepagents offloads
-  to `/large_tool_results/` and `/conversation_history/`. The `microvm-subagent`
-  image (uid 1000) does not qualify. `scripts/build_sandbox_image.py` pushes
-  one that does, with crane alone (no Docker, no extra layer): the
-  `python:3.12-slim` linux/amd64 manifest pinned by digest, run as root, with
-  the sandbox server (`sandbox_server.py`) on port 8080 as its entrypoint: it
-  answers `/healthz` without a token, serves nothing else without the
-  sandbox's own token, and logs nothing. Both transports work with it. Set the
-  printed reference as `DO_MICROVM_IMAGE`:
+- The user agent commands run as must be able to write to `/`: the model
+  picks absolute paths itself (`/outputs/...`, `/report.md`) and deepagents
+  offloads to `/large_tool_results/` and `/conversation_history/`. The
+  `microvm-subagent` image (an Agent Server as uid 1000) is not a sandbox image.
+  `scripts/build_sandbox_image.py` pushes one, with crane alone (no Docker, no
+  extra layer): the `python:3.12-slim` linux/amd64 manifest pinned by digest,
+  with the sandbox server (`sandbox_server.py`) on port 8080 as its entrypoint,
+  running as root: it answers `/healthz` without a token, serves nothing else
+  without the sandbox's own token, and logs nothing. Both transports work with
+  it. Set the printed reference as `DO_MICROVM_IMAGE`:
 
   ```bash
   uv run python \
@@ -475,6 +505,8 @@ async def make_graph(config, runtime):          # langgraph.json: "./agent.py:ma
 
   `docker.io/kennethreitz/httpbin:latest` (`DO_MICROVM_HTTP_PORT=80`) also
   works but is larger (creates are slower).
+- Agent commands run as an unprivileged user on that image: see
+  [Agent user](#agent-user).
 - `langchain_digitalocean_microvm.client.api_calls()` counts every request this process sent
   to the MicroVMs API by operation (`exec`, `create`, `pause`, ...; retries as
   `retry:<status>`), which is how example 03 reports its exec budget.
