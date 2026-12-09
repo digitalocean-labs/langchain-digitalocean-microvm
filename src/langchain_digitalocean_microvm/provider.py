@@ -344,9 +344,11 @@ class MicroVMLifecycle:
         """Prepare a sandbox once and checkpoint it, so new sandboxes start from it warm.
 
         Boots a temporary MicroVM from the configured image, uploads
-        `seed_files`, runs each `setup` command (e.g. `pip install ...`;
-        a non-zero exit raises), checkpoints it and deletes the temporary
-        MicroVM. Reuses an existing checkpoint built from the same inputs
+        `seed_files` (as the agent user where the image has one), runs each
+        `setup` command as the image's user (`execute_as_image_user`: on the
+        image scripts/build_sandbox_image.py builds that is root, so
+        `apt-get install ...` works; a non-zero exit raises), checkpoints it
+        and deletes the temporary MicroVM. Reuses an existing checkpoint built from the same inputs
         unless `rebuild=True`. Checkpoints outlive their MicroVM and do not
         count as MicroVMs; `delete_template` removes one.
 
