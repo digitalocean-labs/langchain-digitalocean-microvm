@@ -22,7 +22,7 @@
 **Changed**
 
 - With the image `scripts/build_sandbox_image.py` builds, agent commands cannot install system packages; `pip install` installs into the agent user's `~/.local`. Put system packages in the image or in a template's `setup`. Templates built from an earlier image are not reused (their name includes the image reference).
-- `ExecTransport` writes an empty file through exec (the file API answers an empty upload with 411).
+- `ExecTransport` writes an empty file through exec.
 - `ExecTransport`'s default `inline_wait` is 35 s, under the 40 s command limit on the MicroVMs limits page. A command that runs longer is polled as a detached job.
 - `build_template` creates a second checkpoint when the first ends `CHECKPOINT_FAILED`, and its error names the service's `failure_reason`.
 - Every example README's Quick run and the README's "Try it without a DigitalOcean account" start with `git clone` and `uv sync --all-extras`.

@@ -485,9 +485,9 @@ async def make_graph(config, runtime):          # langgraph.json: "./agent.py:ma
   reach. The server sets `/` to mode 1777, so the agent creates top-level paths
   of its own but cannot rename or remove root's. A command's environment is the
   image's without the `SANDBOX_*` variables and `PORT`, with the agent user's
-  `HOME`, `USER` and `LOGNAME`. `ExecTransport` does the same with `setpriv`
-  (exec runs as the image's user). Agent commands cannot install system
-  packages; `pip install` installs into `~/.local`. `build_template` runs its
+  `HOME`, `USER` and `LOGNAME`. `ExecTransport` does the same with `setpriv`.
+  Agent commands cannot install system packages; `pip install` installs into
+  `~/.local`. `build_template` runs its
   `setup` commands as the image's user, so a template can install system
   packages (`setup=["apt-get update && apt-get install -y jq"]`);
   `MicroVMSandbox.execute_as_image_user()` runs one command that way. An image

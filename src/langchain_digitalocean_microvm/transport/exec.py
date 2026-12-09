@@ -16,8 +16,8 @@ limits behind SandboxTransport:
   every `poll_interval` seconds until it finishes or `timeout` elapses, at
   which point the job is killed and exit code 124 is returned.
 - put_file()/get_file(): through the file API (`PUT|GET /v2/microvms/{id}/files`)
-  when the team has the `file_transfer` feature (except empty files, which it
-  refuses), else base64 through exec, in
+  when the team has the `file_transfer` feature (except empty files), else base64
+  through exec, in
   chunks sized to stay under the request and output limits (a file up to
   `read_chunk` bytes is read in one call). The file API moves one file of at most
   64 MiB per call; uploads above `file_part` bytes go as several part files that
@@ -34,17 +34,16 @@ not stored in the job directory, so a recursive grep inside the VM never
 finds the command's own pattern on disk. Only a command too long for one
 argument (> `_INLINE_COMMAND_BYTES`) is written to `<job>/cmd` first.
 
-Agent user: exec runs as the image's user. When that is root and the image
-sets $SANDBOX_AGENT_UID (as the sandbox server reads it, see
-sandbox_server.py), `connect()` reads it with one exec call and `run()`
-starts each command as that user with `setpriv`, with the agent user's
-environment; job directories are then under /var/lib/microvm-exec, owned by
-root. Files are read and written as the agent user too: through exec under
-`setpriv`, or with the file API through a staging file in a root-owned
-directory (an upload owned by the agent user that it then copies into
-place; for a download, a copy the agent user makes, which root moves out of
-the agent's reach and checks before downloading it). `run_as_image_user()`
-runs a command as the image's user.
+Agent user: when exec runs as root and the image sets $SANDBOX_AGENT_UID (as
+the sandbox server reads it, see sandbox_server.py), `connect()` reads it
+with one exec call and `run()` starts each command as that user with
+`setpriv`, with the agent user's environment; job directories are then under
+/var/lib/microvm-exec, owned by root. Files are read and written as the
+agent user too: through exec under `setpriv`, or with the file API through a
+staging file in a root-owned directory (an upload owned by the agent user
+that it then copies into place; for a download, a copy the agent user makes,
+which root moves out of the agent's reach and checks before downloading it).
+`run_as_image_user()` runs a command without `setpriv`.
 """
 
 from __future__ import annotations
@@ -349,7 +348,7 @@ class ExecTransport(SandboxTransport):
         if agent is None:
             self._put_file_as_image_user(path, content)
             return
-        if content and self._use_file_api():  # the file API refuses an empty body (411)
+        if content and self._use_file_api():  # an empty file goes through exec
             try:
                 self._put_file_api_as_agent(path, content, agent)
                 return
@@ -367,7 +366,7 @@ class ExecTransport(SandboxTransport):
         return self._get_file_exec(path, agent.prefix() if agent is not None else [])
 
     def _put_file_as_image_user(self, path: str, content: bytes) -> None:
-        if content and self._use_file_api():  # the file API refuses an empty body (411)
+        if content and self._use_file_api():  # an empty file goes through exec
             try:
                 self._put_file_api(path, content)
                 return
