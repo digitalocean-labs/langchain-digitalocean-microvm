@@ -39,15 +39,16 @@ carry credentials.
 Agent user: when the server runs as root and $SANDBOX_AGENT_UID is set (gid
 $SANDBOX_AGENT_GID, default the same number), commands run as that user and
 the file routes open files as that user, so they get its permissions and new
-files are its own. At start the server gives the user a passwd and group
-entry when it has none (`sandbox`, home /home/sandbox), creates its home, sets
-`/` to mode 1777 (like /tmp: anyone may create entries, only an entry's owner
-may rename or remove it) and keeps its jobs in a root-only directory. A
-command's environment is the server's without the SANDBOX_* variables and
-PORT, with HOME, USER and LOGNAME of the agent user. `/v1/exec` with
-`"as": "image"` runs one command as the server's own user (template setup).
-Without the variable, or when the server does not run as root, everything
-runs as the server's own user.
+files are its own. At start the server gives the user a passwd and group entry
+when it has none (`sandbox`, home /home/sandbox), creates its home and
+ExecTransport's staging directory (/var/lib/microvm-exec, mode 0711), sets `/`
+to mode 1777 (like /tmp: anyone may create entries, only an entry's owner may
+rename or remove it) and keeps its jobs in a root-only directory. A command's
+environment is the server's without the SANDBOX_* variables and PORT, with
+HOME, USER and LOGNAME of the agent user. `/v1/exec` with `"as": "image"` runs
+one command as the server's own user (template setup). Without the variable,
+or when the server does not run as root, everything runs as the server's own
+user.
 """
 
 from __future__ import annotations
@@ -87,6 +88,7 @@ AGENT_GID_ENV = "SANDBOX_AGENT_GID"
 AGENT_NAME = "sandbox"
 AGENT_HOME = "/home/sandbox"
 AGENT_JOB_ROOT = "/var/lib/microvm-sandbox/jobs"  # root-only: root writes job output there
+EXEC_STAGING_ROOT = "/var/lib/microvm-exec"  # created for ExecTransport (root-owned, mode 0711)
 
 # Opens one path for the server; runs as the agent user (`python3 -c _OPENER_SOURCE <fd>`) and hands
 # the open descriptor back over a Unix socket, so permission checks are the agent user's. The server
@@ -222,6 +224,9 @@ def prepare_agent(agent: Agent, root: str = "/") -> Agent:
     if not os.path.isdir(home):
         os.makedirs(home, mode=0o755)
         os.chown(home, agent.uid, agent.gid)
+    exec_root = at(EXEC_STAGING_ROOT)  # ExecTransport's job and staging directory (transport/exec.py)
+    os.makedirs(exec_root, mode=0o711, exist_ok=True)
+    os.chmod(exec_root, 0o711)
     state = at(os.path.dirname(AGENT_JOB_ROOT))  # the token's directory too
     os.makedirs(state, mode=0o700, exist_ok=True)
     os.chmod(state, 0o700)

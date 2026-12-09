@@ -280,7 +280,8 @@ def test_a_403_switches_the_transport_to_exec(vm_files, tmp_path, monkeypatch) -
 
 
 def _left(root: Path) -> list[Path]:
-    return list(root.iterdir()) if root.exists() else []
+    """Staging left behind, except downloaded copies (a later call's sweep removes those)."""
+    return [p for p in root.iterdir() if not p.name.endswith(".dl")] if root.exists() else []
 
 
 def _self_agent(tmp_path: Path) -> AgentUser:
@@ -381,3 +382,44 @@ def test_agent_download_refuses_a_copy_it_does_not_own(vm, tmp_path) -> None:
         t.get_file(str(src))
     assert not [c for c in client.file_calls if c[0] == "GET"]  # never downloaded
     assert _left(tmp_path / "ajobs") == []
+
+
+def test_agent_file_api_calls_per_file(vm, tmp_path) -> None:
+    """With the staging directory in place (the server creates it), a small upload is one file API call and
+    one exec call, and a download one exec call and one file API call."""
+    client, microvm_id = vm
+    client.file_transfer = True
+    (tmp_path / "ajobs").mkdir()
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"),
+                file_api=True)
+    target = tmp_path / "f.txt"
+    exec_before, files_before = len(client.exec_calls), len(client.file_calls)
+    t.put_file(str(target), b"hello")
+    assert (len(client.exec_calls) - exec_before, len(client.file_calls) - files_before) == (1, 1)
+    exec_before, files_before = len(client.exec_calls), len(client.file_calls)
+    assert t.get_file(str(target)) == b"hello"
+    assert (len(client.exec_calls) - exec_before, len(client.file_calls) - files_before) == (1, 1)
+
+
+def test_agent_sweep_removes_old_staging(vm, tmp_path) -> None:
+    client, microvm_id = vm
+    client.file_transfer = True
+    root = tmp_path / "ajobs"
+    old = root / "0123.dl"
+    old.mkdir(parents=True)
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(root), file_api=True)
+    (tmp_path / "f").write_bytes(b"x")
+    t.get_file(str(tmp_path / "f"))
+    assert not old.exists() and len(list(root.glob("*.dl"))) == 1  # the old copy swept, this one kept for later
+
+
+def test_agent_download_over_the_file_api_limit_is_not_copied(vm, tmp_path) -> None:
+    client, microvm_id = vm
+    client.file_transfer = True
+    t = connect(client, microvm_id, tmp_path, agent_user=_self_agent(tmp_path), agent_job_root=str(tmp_path / "ajobs"),
+                file_api=True, file_api_max=4)
+    (tmp_path / "big").write_bytes(b"0123456789")
+    assert t.get_file(str(tmp_path / "big")) == b"0123456789"  # through exec
+    assert not [c for c in client.file_calls if c[0] == "GET"]
+    assert not list((tmp_path / "ajobs").glob("*.dl"))

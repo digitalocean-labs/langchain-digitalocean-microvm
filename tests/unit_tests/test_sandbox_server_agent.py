@@ -87,6 +87,7 @@ def test_prepare_adds_the_account_once(tmp_path):
     assert stat.S_IMODE((root).stat().st_mode) == 0o1777
     assert stat.S_IMODE((root / "tmp").stat().st_mode) == 0o1777
     assert stat.S_IMODE((root / "var" / "lib" / "microvm-sandbox").stat().st_mode) == 0o700
+    assert stat.S_IMODE((root / "var" / "lib" / "microvm-exec").stat().st_mode) == 0o711
 
 
 def test_prepare_keeps_an_existing_account(tmp_path):
@@ -246,3 +247,9 @@ def test_opener_source_runs_standalone(tmp_path):
     finally:
         ours.close()
         proc.wait(timeout=5)  # EOF on its socket ends it
+
+
+def test_the_staging_directory_is_the_exec_transports():
+    from langchain_digitalocean_microvm.transport.exec import AGENT_JOB_ROOT
+
+    assert srv.EXEC_STAGING_ROOT == AGENT_JOB_ROOT

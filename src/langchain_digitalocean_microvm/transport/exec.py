@@ -87,10 +87,12 @@ TIMEOUT_EXIT_CODE = 124
 _EXIT_NOT_FOUND = 44
 _EXIT_PERMISSION = 45
 _EXIT_IS_DIR = 47
+_EXIT_TOO_LARGE = 46
 _ARG_CHARS = 96_000  # per positional argument: well under MAX_ARG_STRLEN (131072)
 _PAYLOAD_CHARS = 880_000  # base64 chars per exec request: under the API's 1 MiB body limit
 _INLINE_COMMAND_BYTES = 100_000  # decoded command run as `sh -c <cmd>`: one argv element, so < 128 KiB
 FILE_PART = 8 * 1024 * 1024  # bytes per file API call
+FILE_API_MAX = 64 * 1024 * 1024  # the file API's limit per file (MicroVMs limits page)
 _TRUNCATED_NOTE = "[output truncated by the MicroVM exec API at 4 MiB]"
 
 _PICK_SHELL = 'if command -v bash >/dev/null 2>&1; then __sh=bash; else __sh=sh; fi'
@@ -225,6 +227,7 @@ class ExecTransport(SandboxTransport):
         read_chunk: int = 2 * 1024 * 1024,
         file_api: bool | None = None,
         file_part: int = FILE_PART,
+        file_api_max: int = FILE_API_MAX,
         job_root: str = JOB_ROOT,
         agent_job_root: str = AGENT_JOB_ROOT,
         agent_user: AgentUser | None | bool = True,
@@ -245,6 +248,7 @@ class ExecTransport(SandboxTransport):
         self._read_chunk = read_chunk
         self._file_api = file_api  # None: on when GET /microvms/options lists `file_transfer` as enabled
         self._file_part = file_part
+        self._file_api_max = file_api_max
         self._job_root = job_root.rstrip("/")
         self._agent_job_root = agent_job_root.rstrip("/")
         self._detect_agent = agent_user is True
@@ -374,18 +378,21 @@ class ExecTransport(SandboxTransport):
                 pass
         self._put_file_exec(path, content)
 
-    def _staging(self) -> str:
-        return f"{self._agent_job_root}/{self._job_id()}"
+    def _staging(self, suffix: str) -> str:
+        return f"{self._agent_job_root}/{self._job_id()}.{suffix}"
+
+    def _sweep(self) -> str:
+        """Shell that removes staging entries left over from earlier calls (older than 10 minutes)."""
+        root = shlex.quote(self._agent_job_root)
+        return (f"find {root} -maxdepth 1 \\( -name '*.dl' -o -name '*.up-*' \\) -mmin +10 "
+                f"-exec rm -rf {{}} + 2>/dev/null; ")
 
     def _put_file_api_as_agent(self, path: str, content: bytes, agent: AgentUser) -> None:
-        # The parts go to a root-owned directory, owned by the agent user; the agent user then writes
-        # the destination from them, so its permissions decide.
-        s = self._staging()
-        made = self._exec(["sh", "-c", 'mkdir -p "$1" && chmod 711 "$(dirname "$1")" "$1"', "_", s])
-        if made.exit_code != 0:
-            raise TransportError(f"cannot write {path}: could not create a staging directory: {made.stderr.strip()}")
+        # The parts go to the root-owned staging directory (the sandbox server creates it), owned by the
+        # agent user; the agent user then writes the destination from them, so its permissions decide.
+        stem = self._staging("up")
         size = self._file_part
-        parts = [f"{s}/{i}" for i in range(max(1, (len(content) + size - 1) // size))]
+        parts = [f"{stem}-{i}" for i in range(max(1, (len(content) + size - 1) // size))]
         try:
             for i, name in enumerate(parts):
                 self._api_upload(name, content[i * size : (i + 1) * size], mode="0600", owner=(agent.uid, agent.gid))
@@ -394,23 +401,27 @@ class ExecTransport(SandboxTransport):
                 f'[ -d "$(dirname "$dest")" ] || exit {_EXIT_NOT_FOUND}; [ -d "$dest" ] && exit {_EXIT_IS_DIR}; '
                 f'[ ! -e "$dest" ] || [ -w "$dest" ] || exit {_EXIT_PERMISSION}; cat "$@" > "$dest"'
             )
-            script = f'{shlex.join(agent.prefix())} sh -c {shlex.quote(write)} _ "$@"; rc=$?; rm -rf {shlex.quote(s)}; exit $rc'
+            script = (f'{shlex.join(agent.prefix())} sh -c {shlex.quote(write)} _ "$@"; rc=$?; shift; rm -f "$@"; '
+                      f'{self._sweep()}exit $rc')
             self._raise_for_file_error(self._exec(["sh", "-c", script, "_", path, *parts]), path, "write")
         except BaseException:
             with contextlib.suppress(Exception):
-                self._exec(["rm", "-rf", s])
+                self._exec(["rm", "-f", *parts])
             raise
 
     def _get_file_api_as_agent(self, path: str, agent: AgentUser) -> bytes:
         # The agent user copies the file into a directory of its own; root moves the copy to a directory
         # the agent user cannot reach and checks it is a regular file of the agent user's before downloading.
-        s, r = self._staging(), self._staging()
+        # A file over the file API's limit is not copied (exec reads it instead). The downloaded copy is
+        # removed by a later call's sweep, so a download costs one exec call.
+        s, r = self._staging("s"), self._staging("dl")
         read = (
             f'[ -e "$1" ] || exit {_EXIT_NOT_FOUND}; [ -d "$1" ] && exit {_EXIT_IS_DIR}; '
-            f'[ -r "$1" ] || exit {_EXIT_PERMISSION}; cat "$1" > "$2"'
+            f'[ -r "$1" ] || exit {_EXIT_PERMISSION}; [ "$(wc -c < "$1")" -le {self._file_api_max} ] || exit {_EXIT_TOO_LARGE}; '
+            f'cat "$1" > "$2"'
         )
         script = (
-            f's={shlex.quote(s)}; r={shlex.quote(r)}; '
+            f'{self._sweep()}s={shlex.quote(s)}; r={shlex.quote(r)}; '
             f'mkdir -p "$(dirname "$s")" && chmod 711 "$(dirname "$s")" && mkdir -m 700 "$r" "$s" '
             f'&& chown {agent.uid}:{agent.gid} "$s" || exit 125; '
             f'{shlex.join(agent.prefix())} sh -c {shlex.quote(read)} _ "$1" "$s/f"; rc=$?; '
@@ -418,12 +429,11 @@ class ExecTransport(SandboxTransport):
             f'&& [ "$(ls -ln "$r/f" | awk \'{{print $3}}\')" = {agent.uid} ] || rc=125; fi; '
             f'rm -rf "$s"; [ "$rc" = 0 ] || rm -rf "$r"; exit $rc'
         )
-        self._raise_for_file_error(self._exec(["sh", "-c", script, "_", path]), path, "read")
-        try:
-            return self._get_file_api(f"{r}/f")
-        finally:
-            with contextlib.suppress(Exception):
-                self._exec(["rm", "-rf", r])
+        result = self._exec(["sh", "-c", script, "_", path])
+        if result.exit_code == _EXIT_TOO_LARGE:
+            raise _FileApiUnavailable
+        self._raise_for_file_error(result, path, "read")
+        return self._get_file_api(f"{r}/f")
 
     def _file_api_error(self, exc: MicroVMFileError, path: str, verb: str) -> Exception:
         """The transport error for a failed file API call, or `_FileApiUnavailable` to fall back to exec."""
