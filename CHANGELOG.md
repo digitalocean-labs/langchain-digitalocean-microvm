@@ -21,6 +21,7 @@
 
 **Changed**
 
+- `.env.example` is in two parts: the package's variables (the three required ones first, then the optional ones by feature) and the examples' variables. The README's Configuration section names the required variables.
 - With the image `scripts/build_sandbox_image.py` builds, agent commands cannot install system packages; `pip install` installs into the agent user's `~/.local`. Put system packages in the image or in a template's `setup`. Templates built from an earlier image are not reused (their name includes the image reference).
 - `ExecTransport` writes an empty file through exec.
 - `ExecTransport`'s default `inline_wait` is 35 s, under the 40 s command limit on the MicroVMs limits page. A command that runs longer is polled as a detached job.

@@ -102,6 +102,11 @@ With `DO_MICROVM_TRANSPORT=local` the sandbox is a local directory.
 
 ## Configuration
 
+The package reads these environment variables (it does not load a `.env` file). For real MicroVMs,
+`DO_MICROVM_API_TOKEN`, `DO_MICROVM_ACCESS_TOKEN` (endpoint transport, the default) and `DO_MICROVM_IMAGE` are
+required; the others have defaults.
+[`.env.example`](.env.example) lists every variable: the package's first, then the examples'.
+
 | Variable | Description |
 | --- | --- |
 | `DO_MICROVM_API_TOKEN` | DigitalOcean API token with `microvm:create/read/update/delete` (update covers pause, resume and exec). |
