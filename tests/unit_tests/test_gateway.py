@@ -508,6 +508,33 @@ def test_an_approvers_resume_is_followed_through_the_runs_list(gw) -> None:
     assert client.runs.list(tid, status="running") == []
 
 
+def test_search_by_ids_serves_the_cached_thread_with_select_and_extract(gw) -> None:
+    """`threads.search(ids=...)` answers like `threads.get` (a finished task's paused host stays paused)."""
+    gateway, hosts, clock, url = gw
+    client = _client(url)
+    thread, run = _launch(url)
+    tid = thread["thread_id"]
+    server = hosts.servers[tid]
+    server.complete(run["run_id"], "findings: 42")
+    gateway.tick_sync()
+    clock.advance(46.0)
+    gateway.tick_sync()
+    assert hosts.paused() == [tid]
+    asked = len(server.requests)
+
+    [found] = client.threads.search(
+        ids=[tid, "no-such-thread"], limit=1, select=["thread_id", "status"], extract={"last": "values.messages[-1]"}
+    )
+    assert set(found) == {"thread_id", "status", "extracted"}
+    assert (found["thread_id"], found["status"]) == (tid, "idle")
+    assert found["extracted"]["last"]["content"] == "findings: 42"
+    assert [t["thread_id"] for t in client.threads.search(ids=[tid])] == [tid]
+    assert client.threads.search(ids=[tid], extract={"missing": "values.nothing[0]"})[0]["extracted"] == {"missing": None}
+    assert client.threads.search(ids=["no-such-thread"]) == []
+    assert client.threads.search() == []  # no ids: the gateway does not index threads
+    assert len(server.requests) == asked and hosts.resumed() == []
+
+
 def test_runs_list_of_a_thread_without_runs_is_empty(gw) -> None:
     _gateway, _hosts, _clock, url = gw
     client = _client(url)
