@@ -12,7 +12,7 @@ Each example has its own model setup, run commands and README; the README has th
 | [`01_quickstart`](01_quickstart) | 1 | sandbox image, model key | A deep agent in a MicroVM; pause and resume keep its files |
 | [`02_deepagents_code`](02_deepagents_code) | 1 | sandbox image, `dcode` (Python 3.12+) | `dcode --sandbox microvm` (Deep Agents Code) |
 | [`03_subagent_sandboxes`](03_subagent_sandboxes) | 2 per thread | sandbox image, model key | One MicroVM per synchronous subagent, created in parallel |
-| [`04_async_subagents`](04_async_subagents) | 2 | agent-host image (`uv`, `crane`, your registry) | Async subagents inside MicroVMs behind an embedded gateway (experimental) |
+| [`04_async_subagents`](04_async_subagents) | 2 | agent-host image (`uv`, `crane`, your registry) | Async subagents inside MicroVMs behind an embedded gateway |
 | [`05_data_analyst`](05_data_analyst) | 1 | sandbox image, model key | SQL and charts in a MicroVM; the paused sandbox keeps the database |
 | [`06_warm_start`](06_warm_start) | 1 | sandbox image, model key | Sandbox templates: checkpoint once, clone in seconds |
 | [`07_sales_assistant`](07_sales_assistant) | 2 (1 per thread once the template exists) | sandbox image, model key; optional Tavily key | One MicroVM per conversation thread, paused between turns |

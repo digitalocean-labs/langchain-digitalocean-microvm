@@ -17,8 +17,8 @@ the next request. This package gives Deep Agents:
 | **Templates** | `build_template` / `get_or_create(template=...)`: prepare a sandbox once, checkpoint it, clone new ones warm; `TemplateCache` keeps a server's template and rebuilds it if its checkpoint is deleted | `provider`, `template_cache` |
 | **Thread sandboxes** | `ThreadSandboxes`: one MicroVM per conversation thread for a per-thread graph factory; get-or-create on enter (optionally from a template), pause on exit, a bound on concurrent creates, expiry by `gc_microvms.py` | `threads` |
 | **Deep Agents Code** | `dcode --sandbox microvm` (entry point `deepagents_code.sandbox_providers`) | `integrations.deepagents_code` |
-| **Subagent sandboxes** *(experimental)* | One MicroVM per synchronous subagent, provisioned in parallel or on demand, optionally cloned from a template, paused between runs | `subagents` |
-| **Agent hosts** *(experimental, `[agent-host]` extra)* | Async subagents that run inside MicroVMs (an Agent Server each) behind an embedded Agent Protocol gateway | `agent_host` |
+| **Subagent sandboxes** | One MicroVM per synchronous subagent, provisioned in parallel or on demand, optionally cloned from a template, paused between runs | `subagents` |
+| **Agent hosts** *(`[agent-host]` extra)* | Async subagents that run inside MicroVMs (an Agent Server each) behind an embedded Agent Protocol gateway | `agent_host` |
 | **Action Gateway tools** | DigitalOcean and third-party actions for a supervisor agent in your own process, with allow/ask/deny policy and approvals as LangGraph interrupts | `integrations.action_gateway` |
 
 Everything also runs in **local mode**: no DigitalOcean account, no network.
@@ -159,7 +159,7 @@ What the service documents or what this package measured; details in
 - A token with `microvm:access` reaches every MicroVM of the team (see the MicroVMs documentation); endpoint traffic uses an access-only token, never the control token.
 - The exec API is meant for single commands; the `endpoint` transport carries the data.
 - A response through the endpoint has to complete within about 15 s, so longer commands run as jobs the client polls.
-- Agent hosts and subagent sandboxes are experimental and may change.
+- Subagent sandboxes use deepagents internals (middleware names and two private hooks), checked by a contract test for the supported deepagents range, `>=0.7.0,<0.8.0`.
 
 **Tested:** unit tests and LangChain's standard sandbox suite, offline and on a real MicroVM. Examples 10 and 11 use simulated systems. Found a bug? Please let us know.
 

@@ -21,6 +21,7 @@
 
 **Changed**
 
+- Agent hosts and subagent sandboxes are no longer labelled experimental in the README, the examples and `pyproject.toml`. The README states what subagent sandboxes depend on: deepagents internals, checked by a contract test for the supported deepagents range.
 - Lock files: langchain 1.6.0, langchain-core 1.9.4, langgraph 1.3.2, langchain-anthropic 1.9.0; deepagents 0.7.49 in `images/agent-host` (pinned) and example 12's images, 0.7.46 in the package's lock on Python 3.11 and 3.14 (deepagents-code 0.2.17 pins it on 3.14; on 3.12 and 3.13 deepagents-code 0.1.88 pins 0.7.30).
 - `.env.example` is in two parts: the package's variables (the three required ones first, then the optional ones by feature) and the examples' variables. The README's Configuration section names the required variables.
 - With the image `scripts/build_sandbox_image.py` builds, agent commands cannot install system packages; `pip install` installs into the agent user's `~/.local`. Put system packages in the image or in a template's `setup`. Templates built from an earlier image are not reused (their name includes the image reference).
