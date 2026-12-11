@@ -21,6 +21,7 @@
 
 **Changed**
 
+- Lock files: langchain 1.6.0, langchain-core 1.9.4, langgraph 1.3.2, langchain-anthropic 1.9.0; deepagents 0.7.49 in `images/agent-host` (pinned) and example 12's images, 0.7.46 in the package's lock on Python 3.11 and 3.14 (deepagents-code 0.2.17 pins it on 3.14; on 3.12 and 3.13 deepagents-code 0.1.88 pins 0.7.30).
 - `.env.example` is in two parts: the package's variables (the three required ones first, then the optional ones by feature) and the examples' variables. The README's Configuration section names the required variables.
 - With the image `scripts/build_sandbox_image.py` builds, agent commands cannot install system packages; `pip install` installs into the agent user's `~/.local`. Put system packages in the image or in a template's `setup`. Templates built from an earlier image are not reused (their name includes the image reference).
 - `ExecTransport` writes an empty file through exec.
@@ -36,6 +37,7 @@
 
 **Fixed**
 
+- Agent hosts: the gateway answers `POST /threads/search` by `ids`, with `select` and `extract`, from the same source as `GET /threads/{tid}`. The async-subagent check of deepagents 0.7.45 and later reads a task's thread this way, and got HTTP 405 from the gateway.
 - Agent hosts: a host whose task waits for a human (its run ended in an `interrupt()`) is no longer deleted after `release_after` or evicted at the MicroVM limit, which lost the waiting thread and its interrupt; `paused_ttl` still applies.
 
 ## 0.2.2

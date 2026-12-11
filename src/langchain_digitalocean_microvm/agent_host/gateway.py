@@ -1,8 +1,8 @@
 """SubAgentGateway: one stable Agent Protocol URL in front of many agent hosts.
 
 The deepagents async-subagent middleware wants a fixed `url` per spec, caches
-one client per URL, and makes six calls: create thread, create run, get run,
-get thread, list runs, cancel run. It cannot notice a host that died (a failing
+one client per URL, and makes seven calls: create thread, create run, get run,
+get thread, search threads by id, list runs, cancel run. It cannot notice a host that died (a failing
 `runs.get` leaves the task `running` forever) and it never resumes anything.
 The gateway sits between the supervisor and the MicroVMs to fix exactly
 that (see docs/design.md):
@@ -20,6 +20,9 @@ that (see docs/design.md):
   A run that paused for a human (an `interrupt()`) ends `success`; the
   cached thread keeps its `interrupted` status and its interrupts, which is
   how the middleware tells such a task (`waiting`) from a finished one.
+- `POST /threads/search` answers a search by `ids` from the same source as
+  `GET /threads/{tid}`, then applies the request's `select` and `extract`.
+  A search without `ids` finds nothing: the gateway does not index threads.
 - `GET /threads/{tid}/runs` lists the latest run only (the gateway tracks no
   other): the middleware asks for it when a run another client started on
   the task's thread (an approver resuming it) replaced the one it tracks.
@@ -70,6 +73,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -278,6 +282,7 @@ class SubAgentGateway(HostLifecycle):
             routes=[
                 Route("/ok", self._ok, methods=["GET"]),
                 Route("/threads", self._create_thread, methods=["POST"]),
+                Route("/threads/search", self._search_threads, methods=["POST"]),
                 Route("/threads/{tid}/runs", self._create_run, methods=["POST"]),
                 Route("/threads/{tid}/runs", self._list_runs, methods=["GET"]),
                 Route("/threads/{tid}/runs/{rid}", self._get_run, methods=["GET"]),
@@ -596,7 +601,40 @@ class SubAgentGateway(HostLifecycle):
     async def _get_thread(self, request: Request) -> Response:
         if not self._authorized(request):
             return _unauthorized()
-        thread_id = request.path_params["tid"]
+        return await self._thread_response(request.path_params["tid"])
+
+    async def _search_threads(self, request: Request) -> Response:
+        """`threads.search` by `ids`: each thread as `GET /threads/{tid}` answers it, with `select` and `extract` applied.
+
+        An unknown id is left out of the result. A thread the gateway cannot read (its host unreachable or not
+        resumable) fails the search with that thread's error.
+        """
+        if not self._authorized(request):
+            return _unauthorized()
+        body = await _json_body(request)
+        ids = body.get("ids")
+        if not isinstance(ids, list):
+            return JSONResponse([])
+        offset, limit = _int_or(body.get("offset"), 0), _int_or(body.get("limit"), 10)
+        select, extract = body.get("select"), body.get("extract")
+        found: list[dict[str, Any]] = []
+        for thread_id in [str(i) for i in ids][max(offset, 0) :]:
+            if len(found) >= max(limit, 0):
+                break
+            response = await self._thread_response(thread_id)
+            if response.status_code == 404:
+                continue
+            if response.status_code >= 400:
+                return response
+            full = json.loads(bytes(response.body))
+            thread = {k: v for k, v in full.items() if k in select} if isinstance(select, list) and select else dict(full)
+            if isinstance(extract, dict):
+                thread["extracted"] = {str(alias): _extract_path(full, str(path)) for alias, path in extract.items()}
+            found.append(thread)
+        return JSONResponse(found)
+
+    async def _thread_response(self, thread_id: str) -> Response:
+        """The thread as `GET /threads/{tid}` answers it: from the cache once its run is terminal, else from its host."""
         thread = self.store.get_thread(thread_id)
         if thread is None:
             return JSONResponse({"detail": "Thread not found"}, status_code=404)
@@ -1024,6 +1062,31 @@ def _from_agent_server(response: httpx.Response) -> bool:
 
 def _unauthorized() -> Response:
     return JSONResponse({"detail": "invalid or missing gateway token"}, status_code=401)
+
+
+def _int_or(value: Any, default: int) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+_PATH_PART = re.compile(r"([^.\[\]]+)|\[(-?\d+)\]")
+
+
+def _extract_path(document: Any, path: str) -> Any:
+    """The value at a `threads.search` `extract` path (`values.messages[-1]`); `None` when the path does not resolve."""
+    value = document
+    for key, index in _PATH_PART.findall(path):
+        if key:
+            if not isinstance(value, dict) or key not in value:
+                return None
+            value = value[key]
+        else:
+            if not isinstance(value, list):
+                return None
+            try:
+                value = value[int(index)]
+            except IndexError:
+                return None
+    return value
 
 
 async def _json_body(request: Request) -> dict[str, Any]:

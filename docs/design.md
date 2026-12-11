@@ -155,7 +155,7 @@ flowchart LR
 | Supervisor tool | Gateway behaviour |
 | --- | --- |
 | `start_async_task` | `POST /threads` answered locally; `POST /threads/{tid}/runs` allocates or resumes a host and forwards |
-| `check_async_task` | `GET /threads/{tid}/runs/{rid}` and `GET /threads/{tid}` from the cache once terminal; otherwise proxied. Host gone or unreachable `unreachable_threshold` (3) times in a row → `{"status": "error", "error": "…"}`. Run older than the host's `booted_at` → error. A run superseded by a newer one on the thread → `interrupted`; `GET /threads/{tid}/runs` lists the latest run (below) |
+| `check_async_task` | `GET /threads/{tid}/runs/{rid}` and `GET /threads/{tid}` from the cache once terminal; otherwise proxied. `POST /threads/search` by `ids` (deepagents 0.7.45 and later read a task's thread this way) answers each thread as `GET /threads/{tid}` does, with the request's `select` and `extract` applied. Host gone or unreachable `unreachable_threshold` (3) times in a row → `{"status": "error", "error": "…"}`. Run older than the host's `booted_at` → error. A run superseded by a newer one on the thread → `interrupted`; `GET /threads/{tid}/runs` lists the latest run (below) |
 | `update_async_task` | `POST /threads/{tid}/runs` with `multitask_strategy="interrupt"`, resuming a paused host; refused (503) if the host was deleted |
 | `cancel_async_task` | Proxied while the run is active; answered locally for terminal runs (the server answers 404, which the middleware would report as a failed cancel) |
 | `list_async_tasks` | Same as check, per task |
