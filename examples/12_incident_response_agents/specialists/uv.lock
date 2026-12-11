@@ -978,7 +978,7 @@ wheels = [
 
 [[package]]
 name = "langchain-digitalocean-microvm"
-version = "0.2.2"
+version = "0.3.0"
 source = { directory = "../../../" }
 dependencies = [
     { name = "deepagents" },

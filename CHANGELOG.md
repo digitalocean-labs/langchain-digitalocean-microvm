@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 **Added**
 
@@ -8,14 +8,11 @@
 - `MicroVMSandbox.execute_as_image_user()` and `SandboxTransport.run_as_image_user()`: run a command as the image's own user. `build_template` runs its `setup` commands this way, so a template can install system packages.
 - `MicroVMClient.upload_file(..., uid=, gid=)`: the uploaded file's owner.
 - The sandbox server's `/v1/exec` accepts `"as": "image"`, and `/v1/info` reports `agent_uid` (protocol 2, unchanged).
-
 - `MicroVMClient.upload_file` and `download_file` (`PUT|GET /v2/microvms/{id}/files`) and `MicroVMFileError`. `ExecTransport` uses them for files when the team's options list `file_transfer` as enabled, and falls back to base64 over exec otherwise (`ExecTransport(file_api=False)` forces it). Uploads above 8 MiB go as part files joined by one exec call.
 - `MicroVMConfig.agent_tracing` (`DO_MICROVM_AGENT_TRACING`): copies the supervisor's `LANGSMITH_*` variables into each agent host. The gateway sets `conversation_id`, `parent_thread_id`, `task_thread_id` and `subagent` in the `config.metadata` of each run it forwards for a deepagents supervisor, so the supervisor's and its subagents' traces form one LangSmith thread.
 - Example 12: on MicroVMs, each specialist's host gets the model key as an outbound credential for the inference endpoint (its environment holds a placeholder).
-
 - `HostSpec.egress` and `MicroVMConfig.agent_egress` (`DO_MICROVM_AGENT_EGRESS`, `DO_MICROVM_AGENT_EGRESS_CREDENTIALS`): the outbound policy of agent hosts. A credential for the inference endpoint keeps the model key out of a host. Warm start includes the policy in the golden checkpoint's name.
 - Example 04's researcher host on a MicroVM gets the model key as an outbound credential.
-
 - `EgressPolicy`: the outbound policy of a MicroVM (allowed destinations and credentials the platform adds to HTTPS requests). Set it with `MicroVMConfig.egress` (`DO_MICROVM_EGRESS`, `DO_MICROVM_EGRESS_CREDENTIALS`), `get_or_create(..., egress=...)`, `build_template(..., egress=...)`, the deepagents-code provider's `egress` option, or `MicroVMClient.create(..., egress_policy=...)`.
 - For an image in DigitalOcean Container Registry, a deny-default policy also allows `api.digitalocean.com`.
 

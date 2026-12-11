@@ -384,7 +384,7 @@ which creates the endpoint with its first version: tools, policy and actor; data
 | The real MicroVMs API: image + environment at create, exec for commands and files, lookup by deterministic name | SSH/systemd bootstrap; tag lookup | No SSH, no user-data, immutable environment; names are unique and exactly filterable |
 | Two DO tokens: control for the API, access-only for endpoint traffic; per-host `x-api-key` still required | One token for everything | Least privilege: the token sent with endpoint traffic cannot manage MicroVMs |
 | Sandboxes on an image whose root server runs agent commands as uid 1000, with `/` at mode 1777 (`build_sandbox_image.py`) | Route deepagents' `artifacts_root`; agent commands as root | The model's own absolute paths must be writable, and the agent user cannot read the server's token or change the server (§5.2) |
-| Sandbox commands and files over the endpoint to a server in the VM (`endpoint` transport, default); exec only to install and re-key it | Everything over exec (kept as the `exec` transport) | Exec runs single commands under team-wide rate limits shared by every sandbox, each call a new process; endpoint requests have no such budget and are about twice as fast per call |
+| Sandbox commands and files over the endpoint to a server in the VM (`endpoint` transport, default); exec only to install and re-key it | Everything over exec (kept as the `exec` transport) | Exec runs single commands under the DigitalOcean API's rate limits, shared by every sandbox of the token, each call a new process; endpoint requests go to a server that stays running in the VM |
 | Per-sandbox token derived from the control token and the MicroVM id, written over exec when the server rejects it | A random token in the environment at create, stored by the supervisor | The id is known only after create; no stored state; a checkpoint clone gets its own token |
 
 ---
@@ -406,7 +406,7 @@ Run: `uv run pytest` (unit), `uv run pytest -m e2e` (local e2e: real `langgraph 
 | Risk | Mitigation |
 | --- | --- |
 | API changes | All DigitalOcean specifics in `client.py`; re-run `probe_api.py --fixtures`; contract tests replay recorded responses |
-| The token used for endpoint traffic leaks | Access-only token for endpoints (it cannot manage MicroVMs), per-host token, nothing else secret in the VM (§4.8) |
+| The token used for endpoint traffic leaks | Access-only token for endpoints (it cannot manage MicroVMs), per-host token; the model key stays outside the VM when it is an outbound credential (§4.8) |
 | Auto-pause freezes busy work (idle = no inbound) | Gateway polls at least 3× per idle timeout; never pauses BUSY |
 | Team MicroVM limit (paused ones count) | Eviction with grace, TTL GC, `gc_microvms.py`, pooled hosts; no warm pool |
 | API rate limits with many sandboxes | Sandbox traffic goes to the endpoints; the API sees lifecycle calls only (`api_calls()` to measure); backoff on 429 |

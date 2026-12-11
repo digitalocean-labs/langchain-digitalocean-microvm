@@ -96,7 +96,7 @@ _ID_TAG_PREFIX = "microvm-sandbox-id:"
 # Every HTTP request any MicroVMClient in this process sends, by operation
 # ("exec", "create", "get", "pause", ...; retries also count as
 # "retry:<status>"). Process-wide because each ExecTransport owns its own
-# client; exec requests are what the team's exec rate limit counts.
+# client; exec requests count against the DigitalOcean API's rate limits.
 _CALLS: Counter[str] = Counter()
 _CALLS_LOCK = threading.Lock()
 
