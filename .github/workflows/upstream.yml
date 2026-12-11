@@ -1,0 +1,85 @@
+name: Upstream check
+
+# Weekly: the unit and local end-to-end tests with the latest releases of the LangChain packages this package
+# builds on, layered over the locked environment. A failure opens an issue, or comments on the open one.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/upstream.yml]
+
+permissions:
+  contents: read
+
+env:
+  PACKAGES: deepagents langchain langchain-core langgraph langgraph-sdk langgraph-cli[inmem] langgraph-api langsmith
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.latest.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-extras --locked
+      - name: Latest releases on PyPI
+        id: latest
+        # Exact versions: `uv run --with <name>` keeps a version the locked environment already satisfies.
+        run: |
+          python3 - <<'EOF' > with.txt
+          import json, os, re, urllib.request
+          for spec in os.environ["PACKAGES"].split():
+              name = re.sub(r"\[.*\]", "", spec)
+              with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/json", timeout=30) as response:
+                  version = json.load(response)["info"]["version"]
+              print(f"--with={spec}=={version}")
+          EOF
+          cat with.txt
+          echo "versions=$(sed 's/^--with=//' with.txt | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+      - name: Installed versions
+        run: |
+          mapfile -t WITH < with.txt
+          uv run --no-sync "${WITH[@]}" python -c "
+          import os, re
+          from importlib.metadata import version
+          for spec in os.environ['PACKAGES'].split():
+              name = re.sub(r'\[.*\]', '', spec)
+              print(name, version(name))
+          "
+      - name: Unit tests (local mode, no credentials)
+        run: |
+          mapfile -t WITH < with.txt
+          uv run --no-sync "${WITH[@]}" pytest
+      - name: Local end-to-end tests (real `langgraph dev`)
+        run: |
+          mapfile -t WITH < with.txt
+          uv run --no-sync "${WITH[@]}" pytest -m e2e
+
+  report:
+    needs: latest
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: "Upstream check: tests fail on the latest LangChain releases"
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      VERSIONS: ${{ needs.latest.outputs.versions }}
+    steps:
+      - name: Open or update the issue
+        run: |
+          body=$(printf 'The weekly upstream check failed: %s\n\nVersions: `%s`\n' "$RUN_URL" "${VERSIONS:-not resolved}")
+          number=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$TITLE" --label dependencies --body "$body"
+          fi
