@@ -65,7 +65,7 @@ Studio's introspection calls get the same graph without sandboxes.
 
 `langchain_digitalocean_microvm.subagents` relies on deepagents internals
 (middleware names and two private hooks), checked by a contract test for every
-supported deepagents version. Treat it as experimental.
+supported deepagents version.
 
 ## Run it without a DigitalOcean account (local mode)
 

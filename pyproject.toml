@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Agent hosts (experimental): whole subagents in MicroVMs behind an embedded Agent
+# Agent hosts: whole subagents in MicroVMs behind an embedded Agent
 # Protocol gateway. Local mode spawns `langgraph dev` from the current interpreter.
 agent-host = [
     # These versions depend on meteorjson, not orjson (langgraph-cli 0.5.1 requires langgraph-api>=0.20.1).

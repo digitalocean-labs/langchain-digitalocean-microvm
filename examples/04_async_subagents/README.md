@@ -24,7 +24,7 @@ Real MicroVMs: see Real MicroVMs below.
 
 This supervisor is the same kind of deep agent, but its specs point at an
 embedded **SubAgentGateway** (`langchain_digitalocean_microvm.agent_host`,
-experimental, installed with the `agent-host` extra) that runs every task in an **agent host**: a DigitalOcean MicroVM running the
+installed with the `agent-host` extra) that runs every task in an **agent host**: a DigitalOcean MicroVM running the
 in-memory LangGraph Agent Server (one shared host per subagent type), or, by default, a local
 `langgraph dev` process per task standing in for one. Design and decisions:
 [`docs/design.md`](../../docs/design.md) §4.
