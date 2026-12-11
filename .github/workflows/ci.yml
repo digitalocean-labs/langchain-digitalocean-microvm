@@ -39,6 +39,12 @@ jobs:
           fetch-depth: 0
       - name: Grep gate (public wording)
         run: scripts/grep_gate.sh
+      - name: No orjson in lock files
+        run: |
+          if git grep -n '^name = "orjson"' -- '*uv.lock'; then
+            echo "orjson is in a lock file: its dependents have meteorjson releases (see CHANGELOG)." >&2
+            exit 1
+          fi
       - name: Install gitleaks
         run: |
           archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"

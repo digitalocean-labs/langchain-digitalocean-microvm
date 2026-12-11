@@ -22,6 +22,8 @@ classifiers = [
 dependencies = [
     "deepagents>=0.7.0,<0.8.0",
     "httpx>=0.28,<1.0",
+    # From 0.16.11 langsmith depends on meteorjson, not orjson.
+    "langsmith>=0.16.11",
     "pyyaml>=6",
 ]
 
@@ -29,8 +31,9 @@ dependencies = [
 # Agent hosts (experimental): whole subagents in MicroVMs behind an embedded Agent
 # Protocol gateway. Local mode spawns `langgraph dev` from the current interpreter.
 agent-host = [
-    "langgraph-cli[inmem]>=0.4.0",
-    "langgraph-sdk>=0.4.0",
+    # These versions depend on meteorjson, not orjson (langgraph-cli 0.5.1 requires langgraph-api>=0.20.1).
+    "langgraph-cli[inmem]>=0.5.1",
+    "langgraph-sdk>=0.4.16",
     "starlette",
     "uvicorn",
 ]
