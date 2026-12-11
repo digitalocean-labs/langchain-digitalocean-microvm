@@ -34,7 +34,7 @@ These are not, and are installed with this package or its extras:
   certifi, pathspec    MPL-2.0   File-level copyleft: it applies to changes made to the
                                  MPL-licensed files themselves. This package does not
                                  modify or include them.
-  orjson               MPL-2.0 AND (Apache-2.0 OR MIT)   Used through langgraph-sdk.
+  meteorjson           MPL-2.0 AND (Apache-2.0 OR MIT)   Used through langsmith and langgraph-sdk.
   forbiddenfruit       GPL-3.0-or-later or MIT   A dependency of langgraph-runtime-inmem
                                  (through blockbuster), so only with the `agent-host`
                                  extra. Its distribution includes both licence texts

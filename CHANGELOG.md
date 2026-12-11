@@ -30,6 +30,10 @@
 - The local-mode Quick run of examples 01, 03, 04 and 08 to 12 starts with the setup it needs: `uv sync --all-extras`, `.env` and a model key (DigitalOcean Serverless Inference or Anthropic), with the models the key needs access to.
 - The Quick run of examples 08 to 11 is split into terminal #1 (setup, pre-flight, the live dashboard) and terminal #2 (the run), and names `check_setup.py` and `setup_examples.py` for a real run.
 
+**Security**
+
+- orjson is out of the dependency tree: it has unpatched vulnerabilities (CVE-2026-111182, CVE-2026-111186, CVE-2026-111189, CVE-2026-120505, CVE-2026-120506; [Trail of Bits advisory](https://blog.trailofbits.com/2026/12/10/unpatched-critical-vulnerabilities-in-orjson/)). The package requires `langsmith>=0.16.11`, and the `agent-host` extra `langgraph-cli[inmem]>=0.5.1` and `langgraph-sdk>=0.4.16`: these releases depend on meteorjson, the advisory's fork with the fixes. The lock files (the package's, `images/agent-host` and example 12's two images) resolve without orjson, and CI fails when one of them contains it. Rebuild agent-host images to pick this up.
+
 **Fixed**
 
 - Agent hosts: a host whose task waits for a human (its run ended in an `interrupt()`) is no longer deleted after `release_after` or evicted at the MicroVM limit, which lost the waiting thread and its interrupt; `paused_ttl` still applies.
