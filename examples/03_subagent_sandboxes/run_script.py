@@ -5,8 +5,8 @@ conversation carries across turns. Each turn does what the graph factory does
 under `langgraph dev`: get the thread's two sandboxes (created on the first
 turn, resumed afterwards), run, pause them. Between turns it prints what is
 in each subagent's filesystem, read straight from the sandboxes, and how long
-each phase took with how many MicroVMs API requests it sent (exec requests are
-what the team's exec rate limit counts).
+each phase took with how many MicroVMs API requests it sent (exec requests count
+against the DigitalOcean API's rate limits).
 
 RUN (from the repository root; DO_MICROVM_TRANSPORT=local needs no DigitalOcean account):
     uv run examples/03_subagent_sandboxes/run_script.py

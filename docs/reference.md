@@ -826,8 +826,8 @@ timeout, exec) are in the
   gateway (`upstream_retries`, `upstream_retry_delay`), except a run creation the Agent Server
   itself answered, which is never sent twice.
 - Use an access-only token (`microvm:access`) for endpoint traffic, never the control token.
-- exec runs single commands and is not built for high volume (a time limit per command and a
-  per-team rate limit). With the default `endpoint` transport sandboxes use it only once per
+- exec runs single commands and is not built for high volume (a time limit per command, and the
+  DigitalOcean API's rate limits). With the default `endpoint` transport sandboxes use it only once per
   new sandbox; with `DO_MICROVM_TRANSPORT=exec` every file operation is one or more exec calls,
   so very chatty agents can hit the limit (the client backs off and retries).
 - A response through the endpoint has to be complete within about 15 s (otherwise 504); the
