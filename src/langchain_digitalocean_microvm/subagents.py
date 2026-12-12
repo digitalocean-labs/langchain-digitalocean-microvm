@@ -55,7 +55,7 @@ files-only and commands stay on the parent's backend.
 
 Budget: with the default endpoint transport, sandbox commands and files go to
 each sandbox's endpoint and exec is used once per new sandbox. With
-DO_MICROVM_TRANSPORT=exec, N subagents share the team's exec rate
+DO_MICROVM_TRANSPORT=exec, N subagents share the DigitalOcean API's rate
 limits and every sandbox file operation is at least
 one exec call; the client backs off on 429, so a chatty fan-out slows down
 rather than fails. Paused MicroVMs count against the team's MicroVM limit.

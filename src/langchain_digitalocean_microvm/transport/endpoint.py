@@ -1,7 +1,7 @@
 """Endpoint transport: commands and files over the MicroVM's HTTPS endpoint.
 
 The MicroVMs exec API runs single commands and is not built for high volume
-(team-wide rate limits, one process per call, base64
+(the DigitalOcean API's rate limits, one process per call, base64
 file payloads), so this transport
 talks to a small server inside the MicroVM instead (sandbox_server.py),
 through the MicroVM's own HTTPS endpoint, and uses exec only to install,
