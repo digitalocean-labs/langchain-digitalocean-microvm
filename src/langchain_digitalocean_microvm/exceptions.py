@@ -49,7 +49,7 @@ class MicroVMForbiddenError(MicroVMAPIError):
 
 
 class MicroVMRateLimitError(MicroVMAPIError):
-    """HTTP 429 that persisted through the client's retries (e.g. the team's exec rate limit)."""
+    """HTTP 429 that persisted through the client's retries (e.g. the DigitalOcean API's rate limits)."""
 
 
 class SandboxError(Exception):

@@ -152,8 +152,8 @@ policy = EgressPolicy.allow("pypi.org").with_credential("https://api.example.com
   sets the `Authorization` header of HTTPS requests to that host and prefix to `Bearer <secret>`
   (`scheme="raw"`: the secret itself). Code in the MicroVM should not set that header for the host (MicroVMs
   documentation). The secret is stored outside the
-  MicroVM and the API never returns it. A response that echoes request headers contains the secret, so
-  bind a credential to the narrowest prefix that works. `repr()` never shows a secret.
+  MicroVM and the API never returns it. Bind a credential to the narrowest URL prefix the code needs.
+  `repr()` never shows a secret.
 - **Where it applies**: `MicroVMConfig.egress` is the default for every sandbox and template created
   from the image; `get_or_create(..., egress=...)` and `build_template(..., egress=...)` override it. A
   sandbox created from a template has the template's policy, so `get_or_create` refuses `egress`

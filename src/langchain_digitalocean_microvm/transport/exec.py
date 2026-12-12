@@ -443,7 +443,7 @@ class ExecTransport(SandboxTransport):
             logger.info("The file API answered 403 (%s); using exec for files in this transport", exc.message)
             self._file_api = False
             return _FileApiUnavailable()
-        if exc.status_code in (409, 413):  # a directory, a symlink, an old MicroVM, a file over the cap
+        if exc.status_code in (409, 413):  # a directory, a symlink, a MicroVM without the file API, a file over the cap
             return _FileApiUnavailable()
         return TransportError(f"cannot {verb} {path}: {exc}")
 

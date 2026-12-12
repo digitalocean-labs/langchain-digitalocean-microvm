@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "langchain-digitalocean-microvm"
-version = "0.2.2"
+version = "0.3.0"
 description = "DigitalOcean MicroVMs as sandboxes for LangChain Deep Agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -22,7 +22,7 @@ classifiers = [
 dependencies = [
     "deepagents>=0.7.0,<0.8.0",
     "httpx>=0.28,<1.0",
-    # From 0.16.11 langsmith depends on meteorjson, not orjson.
+    # langsmith>=0.16.11 depends on meteorjson (orjson is excluded: see the CHANGELOG, Security).
     "langsmith>=0.16.11",
     "pyyaml>=6",
 ]
@@ -31,7 +31,7 @@ dependencies = [
 # Agent hosts: whole subagents in MicroVMs behind an embedded Agent
 # Protocol gateway. Local mode spawns `langgraph dev` from the current interpreter.
 agent-host = [
-    # These versions depend on meteorjson, not orjson (langgraph-cli 0.5.1 requires langgraph-api>=0.20.1).
+    # These versions depend on meteorjson (orjson is excluded); langgraph-cli 0.5.1 requires langgraph-api>=0.20.1.
     "langgraph-cli[inmem]>=0.5.1",
     "langgraph-sdk>=0.4.16",
     "starlette",
