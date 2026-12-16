@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Removed**
+
+- `EgressPolicy.for_image`: a policy is sent as given for an image in DigitalOcean Container Registry, without `api.digitalocean.com` added to its rules.
+- The one-credential-per-host check in `EgressPolicy`: a host can have several credentials with different path prefixes.
+
 ## 0.3.0
 
 **Added**

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from fake_client import FakeMicroVMClient
-from test_agent_host import IMAGE, _config, _make_host
+from test_agent_host import _config, _make_host
 from test_warm_start import make as make_warm
 
 from langchain_digitalocean_microvm import EgressPolicy, MicroVMConfig
@@ -24,7 +24,7 @@ def test_a_host_is_created_with_its_spec_policy_else_the_config_one() -> None:
     host, _, _ = _make_host(client, config=_config(agent_egress=EgressPolicy.allow("api.smith.langchain.com")))
     host.get_or_create(host_id="a", spec=SPEC)
     host.get_or_create(host_id="b", spec=HostSpec(graph_id="echo"))
-    assert [c["egress_policy"] for c in client.created] == [MODEL, EgressPolicy.allow("api.smith.langchain.com").for_image(IMAGE)]
+    assert [c["egress_policy"] for c in client.created] == [MODEL, EgressPolicy.allow("api.smith.langchain.com")]
     assert client.created[0]["environment"]["DO_MODEL_ACCESS_KEY"] == "set-by-the-platform"
 
     plain, _, _ = _make_host(client)

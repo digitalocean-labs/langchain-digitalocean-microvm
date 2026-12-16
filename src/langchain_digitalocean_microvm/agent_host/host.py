@@ -443,7 +443,7 @@ class MicroVMAgentHost:
             "environment": env,
             "idle_timeout": self.config.idle_timeout,
             "tags": [HOST_MANAGED_TAG, host_id_tag(host_id), host_graph_tag(spec.graph_id), *namespace_tags(self.config.namespace)],
-            "egress_policy": policy.for_image(image) if policy is not None else None,
+            "egress_policy": policy,
         }
         try:
             state = client.create(**kwargs)

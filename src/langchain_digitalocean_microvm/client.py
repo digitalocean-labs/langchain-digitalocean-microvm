@@ -345,8 +345,9 @@ class MicroVMClient:
         """POST /microvms from an image (`oci_ref`, needs region+size) or a `checkpoint_id`.
 
         Always adds MANAGED_TAG and the owner tag (owner.py). From a checkpoint, region, size,
-        environment and the outbound policy are inherited and must not be sent (the API rejects
-        `environment`, and an `egress_policy` that differs from the checkpoint's).
+        environment and the outbound policy are inherited, and this client sends neither
+        `environment` nor `egress_policy` (the API rejects an `egress_policy` that differs from the
+        checkpoint's).
         """
         if (oci_ref is None) == (checkpoint_id is None):
             raise ValueError("pass exactly one of oci_ref or checkpoint_id")
