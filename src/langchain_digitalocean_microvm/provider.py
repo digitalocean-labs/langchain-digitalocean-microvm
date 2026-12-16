@@ -528,7 +528,7 @@ class MicroVMLifecycle:
                     http_port=self.config.http_port,
                     idle_timeout=self.config.idle_timeout,
                     tags=[MANAGED_TAG, id_tag(sandbox_id), *namespace_tags(self.config.namespace), *tags],
-                    egress_policy=egress.for_image(self.config.image or "") if egress is not None else None,
+                    egress_policy=egress,
                 ),
                 True,
             )
@@ -582,7 +582,7 @@ class MicroVMLifecycle:
                     http_port=self.config.http_port,
                     idle_timeout=self.config.idle_timeout,
                     tags=[MANAGED_TAG, TEMPLATE_PREFIX, *namespace_tags(self.config.namespace)],
-                    egress_policy=egress.for_image(self.config.image or "") if egress is not None else None,
+                    egress_policy=egress,
                 )
         try:
             with self._create_slot():

@@ -74,11 +74,6 @@ def test_with_credential_allows_its_host_and_never_shows_the_secret() -> None:
         (lambda: EgressPolicy.allow().with_credential("https://api.example.com", secret=""), "empty secret"),
         (lambda: EgressPolicy.allow().with_credential("https://api.example.com", secret="k" * 8193), "8192"),
         (
-            lambda: EgressPolicy.allow().with_credential("https://a.example.com/x", secret="1")
-            .with_credential("https://a.example.com/y", secret="2"),
-            "one credential per host",
-        ),
-        (
             lambda: EgressPolicy(rules=("*.example.com",), credentials=(OutboundCredential("a.example.com", "k"),)),
             "allowed by an exact rule",
         ),
@@ -214,15 +209,20 @@ def test_local_mode_warns_that_the_policy_is_not_applied(caplog: pytest.LogCaptu
     assert sum("does not apply an egress policy" in r.message for r in caplog.records) == 1
 
 
-def test_a_docr_image_gets_the_registry_token_host_under_deny() -> None:
-    docr = "registry.digitalocean.com/team/sandbox:1"
-    assert EgressPolicy.allow("pypi.org").for_image(docr).rules == ("pypi.org", "api.digitalocean.com")
-    assert EgressPolicy.deny_all().for_image(docr).rules == ("api.digitalocean.com",)
-    assert EgressPolicy.allow_all().for_image(docr) == EgressPolicy.allow_all()
-    assert EgressPolicy.allow("pypi.org").for_image("docker.io/library/python:3.12") == EgressPolicy.allow("pypi.org")
+def test_two_credentials_for_one_host_on_different_prefixes() -> None:
+    policy = (
+        EgressPolicy.allow()
+        .with_credential("https://a.example.com/x", secret="1")
+        .with_credential("https://a.example.com/y", secret="2")
+    )
+    assert [(c.host, c.path_prefix) for c in policy.credentials] == [("a.example.com", "/x"), ("a.example.com", "/y")]
+    assert policy.rules == ("a.example.com",)
 
+
+def test_a_docr_image_is_sent_its_policy_as_given() -> None:
+    docr = "registry.digitalocean.com/team/sandbox:1"
     client = FakeMicroVMClient()
     lifecycle = _real(client, image=docr)
     lifecycle.get_or_create(sandbox_id="a", egress=EgressPolicy.allow("pypi.org"))
     lifecycle.build_template("analyst", egress=EgressPolicy.deny_all())
-    assert [c["egress_policy"].rules for c in client.created] == [("pypi.org", "api.digitalocean.com"), ("api.digitalocean.com",)]
+    assert [c["egress_policy"] for c in client.created] == [EgressPolicy.allow("pypi.org"), EgressPolicy.deny_all()]

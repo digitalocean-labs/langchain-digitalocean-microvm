@@ -112,7 +112,7 @@ class WarmStart:
                 name=name, oci_ref=image, region=config.region, size=size, http_port=config.agent_port,
                 http_protocol="http", environment=env, idle_timeout=config.idle_timeout,
                 tags=[GOLDEN_TAG, *namespace_tags(config.namespace)],
-                egress_policy=policy.for_image(image) if policy is not None else None,
+                egress_policy=policy,
             )
         except MicroVMForbiddenError as exc:
             raise host._explain_forbidden(exc) from exc
