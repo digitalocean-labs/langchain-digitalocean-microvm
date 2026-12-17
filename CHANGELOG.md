@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Changed**
+
+- `MicroVMClient.create`: the error for an `environment` on a create from a checkpoint says why the client sends none (processes restored from the checkpoint keep the environment they started with).
+
 **Fixed**
 
 - `EndpointTransport` installs the sandbox server over exec when nothing listens on the HTTP port. The endpoint's 503 for that case carries `x-envoy-upstream-service-time`, which the transport read as another program answering on the port, so it used the exec API instead.
