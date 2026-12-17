@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Changed**
+
+- `MicroVMClient.create`: the error for an `environment` on a create from a checkpoint says why the client sends none (processes restored from the checkpoint keep the environment they started with).
+
 **Removed**
 
 - `EgressPolicy.for_image`: a policy is sent as given for an image in DigitalOcean Container Registry, without `api.digitalocean.com` added to its rules.

@@ -346,8 +346,8 @@ class MicroVMClient:
 
         Always adds MANAGED_TAG and the owner tag (owner.py). From a checkpoint, region, size,
         environment and the outbound policy are inherited, and this client sends neither
-        `environment` nor `egress_policy` (the API rejects an `egress_policy` that differs from the
-        checkpoint's).
+        `environment` nor `egress_policy`: processes restored from the checkpoint keep the environment
+        they started with, and the API rejects an `egress_policy` that differs from the checkpoint's.
         """
         if (oci_ref is None) == (checkpoint_id is None):
             raise ValueError("pass exactly one of oci_ref or checkpoint_id")
@@ -370,7 +370,10 @@ class MicroVMClient:
                 payload["egress_policy"] = egress_policy.to_api()
         else:
             if environment:
-                raise ValueError("a MicroVM created from a checkpoint inherits its environment; do not pass one")
+                raise ValueError(
+                    "this client takes no environment on a create from a checkpoint: the clone keeps the "
+                    "checkpoint's environment, and the processes it restores keep the values they started with"
+                )
             if egress_policy is not None:
                 raise ValueError("a MicroVM created from a checkpoint inherits its egress policy; do not pass one")
             payload["source"] = {"checkpoint_id": checkpoint_id}

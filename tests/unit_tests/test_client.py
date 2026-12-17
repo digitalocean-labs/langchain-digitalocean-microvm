@@ -137,7 +137,7 @@ def test_create_validates_its_arguments_before_calling_the_api() -> None:
         client.create(name="x")
     with pytest.raises(ValueError, match="region and size"):
         client.create(name="x", oci_ref="img")
-    with pytest.raises(ValueError, match="inherits its environment"):
+    with pytest.raises(ValueError, match="takes no environment on a create from a checkpoint"):
         client.create(name="x", checkpoint_id="cp", environment={"A": "1"})
 
 
