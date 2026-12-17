@@ -5,8 +5,9 @@ with the behaviour measured through it (scaled down in time): an attempt
 whose upstream response has not completed within `budget` seconds is
 re-sent upstream, up to `attempts` times, after which the client gets a 504
 HTML page; workload responses gain `x-envoy-upstream-service-time`, the
-edge's own answers do not; a deleted MicroVM answers 404 HTML; a request
-without the access token gets the edge's JSON 401.
+edge's own answers do not, except its plain-text 503 when nothing listens
+on the HTTP port, which carries that header too; a deleted MicroVM answers
+404 HTML; a request without the access token gets the edge's JSON 401.
 """
 
 from __future__ import annotations
@@ -78,6 +79,9 @@ def stop(proc: subprocess.Popen) -> None:
         proc.kill()
 
 
+NOTHING_LISTENING = b"upstream connect error or disconnect/reset before headers. reset reason: remote connection failure"
+
+
 class FakeEdge:
     """A threaded HTTP proxy to `upstream` with the edge's timeout, retry and error behaviour."""
 
@@ -139,6 +143,9 @@ class FakeEdge:
                         resp = future.result(timeout=edge.budget)
                     except FutureTimeout:
                         continue  # the upstream attempt keeps running; its answer is dropped
+                    except httpx.ConnectError:  # nothing listens on the port (fixture edge_nothing_listening)
+                        return self._answer(503, NOTHING_LISTENING, {"Content-Type": "text/plain",
+                                                                     "x-envoy-upstream-service-time": "1"})
                     except httpx.HTTPError:
                         return self._answer(502, b"<html>502 Bad Gateway</html>", {"Content-Type": "text/html"})
                     with edge._lock:

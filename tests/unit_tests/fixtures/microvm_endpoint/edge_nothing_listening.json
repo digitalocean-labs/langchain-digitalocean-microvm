@@ -1,0 +1,16 @@
+{
+  "body": "upstream connect error or disconnect/reset before headers. reset reason: remote connection failure",
+  "headers": {
+    "cf-cache-status": "<redacted>",
+    "cf-ray": "<redacted>",
+    "connection": "keep-alive",
+    "content-length": "98",
+    "content-type": "text/plain",
+    "date": "<redacted>",
+    "do-upstream-service-time": "<redacted>",
+    "server": "cloudflare",
+    "x-envoy-upstream-service-time": "<redacted>"
+  },
+  "http_version": "HTTP/1.1",
+  "status": 503
+}
