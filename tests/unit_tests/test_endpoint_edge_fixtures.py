@@ -3,7 +3,7 @@
 `fixtures/microvm_endpoint/` was written by `scripts/probe_endpoint.py --fixtures`: status, headers
 (values kept only for generic ones) and the start of the body of responses seen through the edge.
 `edge_*` are answers of the edge itself (no access token, a deleted MicroVM, a request over the
-time budget); `server_*` came from the workload, which was the probe's own minimal server (its
+time budget, nothing listening on the HTTP port: that one also carries the workload header); `server_*` came from the workload, which was the probe's own minimal server (its
 error bodies say "sandbox-server", not this package's "microvm-sandbox"), so only their headers
 are used here: they show which header marks a response as the workload's. If the edge changes
 how it answers, re-record with the probe and these tests say what the transport would now do.
@@ -47,7 +47,7 @@ def ours(name: str, body: dict) -> httpx.Response:
     return recorded(name, body={**body, "source": sandbox_server.SERVER_NAME})
 
 
-@pytest.mark.parametrize("name", ["edge_401_no_token", "edge_deleted", "edge_timeout"])
+@pytest.mark.parametrize("name", ["edge_401_no_token", "edge_deleted", "edge_timeout", "edge_nothing_listening"])
 def test_the_edges_own_answers_are_not_from_the_workload(name: str) -> None:
     resp = recorded(name)
     assert not _from_workload(resp) and not _ours(resp)

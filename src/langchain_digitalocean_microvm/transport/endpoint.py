@@ -85,8 +85,10 @@ TIMEOUT_EXIT_CODE = sandbox_server.TIMEOUT_EXIT_CODE
 MAX_OUTPUT = sandbox_server.MAX_OUTPUT
 _TOKEN_CONTEXT = b"langchain-digitalocean-microvm/sandbox-token/v1\0"
 # Responses that came from the workload carry this header; the edge's own
-# 401/404/502/504 do not (see `_from_workload`).
+# 401/404/502/504 do not (see `_from_workload`). The edge's plain-text 503 when
+# nothing listens on the HTTP port carries it too, and starts with this text.
 _UPSTREAM_HEADER = "x-envoy-upstream-service-time"
+_NOTHING_LISTENING = b"upstream connect error"
 _RETRY_STATUSES = frozenset({502, 503, 504})
 _TRUNCATED_NOTE = "[output truncated at 4 MiB]"
 
@@ -546,7 +548,11 @@ def _ours(resp: httpx.Response) -> bool:
 
 def _from_workload(resp: httpx.Response) -> bool:
     """Did the MicroVM's workload produce this response (as opposed to DigitalOcean's edge)?"""
-    return _UPSTREAM_HEADER in resp.headers or resp.headers.get("server", "").startswith(sandbox_server.SERVER_NAME)
+    if resp.headers.get("server", "").startswith(sandbox_server.SERVER_NAME):
+        return True
+    if resp.status_code == 503 and resp.content.startswith(_NOTHING_LISTENING):
+        return False  # the edge: nothing listens on the HTTP port
+    return _UPSTREAM_HEADER in resp.headers
 
 
 def _raise_file_error(resp: httpx.Response, path: str, verb: str) -> None:
