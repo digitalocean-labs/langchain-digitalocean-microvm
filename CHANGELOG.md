@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 **Changed**
 
 - `MicroVMClient.create`: the error for an `environment` on a create from a checkpoint says why the client sends none (processes restored from the checkpoint keep the environment they started with).
+- Lock file: uvicorn 0.56.0, fastmcp 4.2.7.
 
 **Fixed**
 
