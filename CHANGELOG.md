@@ -9,7 +9,7 @@
 
 **Fixed**
 
-- `EndpointTransport` installs the sandbox server over exec when nothing listens on the HTTP port. The endpoint's 503 for that case carries `x-envoy-upstream-service-time`, which the transport read as another program answering on the port, so it used the exec API instead.
+- `EndpointTransport` installs the sandbox server over exec when nothing listens on the HTTP port; it used the exec API instead.
 
 **Removed**
 
